@@ -4,6 +4,8 @@
 #codex-panel.cl-locked[hidden]{display:none!important}
 .cl-login{box-sizing:border-box;min-height:max(380px,calc(100dvh - var(--cl-top,150px) - 20px));display:grid;place-items:center;padding:clamp(20px,5vw,60px);border:1px solid #c7d8cd;border-radius:16px;background:linear-gradient(145deg,#f0f7f2,#fff 68%);color:#193a2a}
 .cl-network-link{display:inline-block;margin-top:16px;font-size:13px;color:#246447;text-underline-offset:3px}
+.cl-login:not(.cl-checking) .cl-check-title{display:none}
+.cl-checking .cl-login-inner>:not(.cl-terminal-icon):not(.cl-description):not(.cl-check-title){display:none!important}
 .cl-login-inner{width:min(100%,430px)}
 .cl-terminal-icon{display:grid;place-content:center;width:46px;height:46px;border-radius:12px;background:#175b42;color:white;font:700 25px/1 monospace;letter-spacing:-2px}
 .cl-login h2{margin:18px 0 6px;font-size:clamp(24px,4vw,33px);line-height:1.2}

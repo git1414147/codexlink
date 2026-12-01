@@ -21,7 +21,7 @@
   let projects = [], models = [], threads = [], threadCursor = null, turnCursor = null;
   let generation = 0, threadQuery = 0;
   let quotaLoading = false;
-  let historyItems = [], historyLoading = false, legacyReplies = [];
+  let historyRetry = '', historyLoading = false, legacyReplies = [];
   let bots = [], selectedBinding = null, editingBot = null, savingBot = false;
   let sending = '', turnOutcome = null;
   let retryTimer, retryDelay = 1000;
@@ -61,9 +61,9 @@
   }
   function showMoreMessages() {
     const nearTop = transcript.scrollTop <= (moreMessages.hidden ? 4 : moreMessages.offsetHeight + 8);
-    moreMessages.hidden = !active || (!turnCursor && !historyItems.length) || !nearTop;
+    moreMessages.hidden = !active || (!historyRetry && (!turnCursor || !nearTop));
     moreMessages.disabled = historyLoading;
-    moreMessages.textContent = historyLoading ? '正在加载…' : '显示更多消息';
+    moreMessages.textContent = historyLoading ? '正在加载…' : historyRetry ? '重新加载消息' : '显示更多消息';
   }
   transcript.addEventListener('scroll', showMoreMessages, {passive:true});
   function localStatus(text, error = false) {
@@ -357,7 +357,33 @@
     if (!row.article.parentNode) container.append(row.article);
   }
   function putItem(item, container = messageRows) {
+    if (item.lazyTurn) {
+      if (rows.has(item.id)) return;
+      const row = rowFor(item);
+      const threadId = active.id, stamp = generation;
+      row.title.textContent = activityLabels[item.type] || '工具调用';
+      row.preview.textContent = activityPreview(item,'');
+      container.append(row.article);
+      let loading = false;
+      row.article.ontoggle = async () => {
+        if (!row.article.open || loading || stamp !== generation) return;
+        loading = true;
+        row.text.textContent = '正在加载…';
+        try {
+          const result = await rpc('thread/items/read',{threadId,turnId:item.lazyTurn,itemIds:[item.id]});
+          if (stamp !== generation || !row.article.ontoggle) return;
+          const full = result.data.find(entry=>entry.item.id === item.id)?.item;
+          if (!full) throw new Error('未找到这条工具记录');
+          row.article.ontoggle = null;
+          row.item = full;
+          renderItem(row,container);
+        } catch(err) {row.text.textContent = err.message + '，收起后可重新展开。';}
+        finally {loading = false;}
+      };
+      return;
+    }
     const row = rowFor(item);
+    if (row.item.lazyTurn) {row.article.ontoggle = null; delete row.item.lazyTurn;}
     if (item.text || item.summary?.length || item.aggregatedOutput) row.streamed = '';
     row.item = {...row.item, ...item};
     renderItem(row, container);
@@ -717,8 +743,8 @@
       if (bound) bind.removeAttribute('data-admin');
       bind.title = bound ? '机器人设置 · ' + bound.name : '绑定 QQ 机器人';
       bind.setAttribute('aria-haspopup','dialog');
-      row.append(button, threadAction(thread, 'rename', '改名', renameThread),
-        threadAction(thread, 'delete', '删除', deleteThread), bind);
+      row.append(button,threadAction(thread,'rename','改名',renameThread),
+        threadAction(thread,'delete','删除',deleteThread),bind);
       list.append(row);
     }
     if (!threads.length) list.textContent = '暂无对话';
@@ -755,14 +781,16 @@
       list.append(row);
       const buttons = document.createElement('div');
       buttons.className = 'actions';
-      if (bot.hasChatUrl || (bot.chatUrl && /^https:\/\/(bot\.)?q\.qq\.com\//i.test(bot.chatUrl))) {
-        const link = document.createElement('a');
-        setActionLink(link,bot.chatUrl);
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = '对话';
-        buttons.append(link);
-      }
+      buttons.append(qqButton('对话', async event => {
+        const button=event.currentTarget;
+        button.disabled=true;
+        try {
+          const {url}=await api('qq/bots/chat',{id:bot.id});
+          location.assign(url);
+        } catch(err) {
+          byId('qq-bots-feedback').textContent=err.message;
+        } finally {button.disabled=false;}
+      }));
       buttons.append(qqButton(bot.paired ? '重新配对' : '配对', async () => {
         if (bot.paired && !await window.siteConfirm('重新配对', '重新授权能使用这个机器人的 QQ 私聊账号？')) return;
         try {
@@ -906,8 +934,11 @@
   setInterval(() => { if (siteRole && !panel.hidden && !document.hidden) loadBots().catch(() => {}); }, 10000);
   async function loadThreads(append = false) {
     const query = ++threadQuery;
-    const page = await rpc('thread/list',{limit:30,sortKey:'updated_at',
-      archived:archived.checked,projectId:workspace.value || undefined,cursor:append ? threadCursor : undefined});
+    const params = {limit:30,sortKey:'updated_at', archived:archived.checked,
+      projectId:workspace.value || undefined,cursor:append ? threadCursor : undefined};
+    let page = await rpc('thread/list',{...params,useStateDbOnly:true});
+    if (!append && !page.data.length && !threads.length && !archived.checked && !workspace.value)
+      page = await rpc('thread/list',params);
     if (query !== threadQuery) return;
     threadCursor = page.nextCursor;
     threads = append ? [...threads, ...page.data.filter(t=>!threads.some(old=>old.id===t.id))] : page.data;
@@ -923,7 +954,7 @@
     running = null;
     if (dialog.open) dialog.close();
     turnCursor = null;
-    historyItems = [];
+    historyRetry = '';
     legacyReplies = [];
     historyLoading = false;
     rows.clear();
@@ -938,65 +969,63 @@
     if (!threadId || historyLoading) return;
     historyLoading = true;
     showMoreMessages();
-    const isMessage = item => item.type === 'userMessage' || item.type === 'agentMessage';
-    let remaining = 20;
     try {
-      let available = historyItems.filter(isMessage).length;
-      let first = !older;
-      while (available < remaining && (first || turnCursor)) {
-        let turns, cursor;
-        try {
-          const page = await rpc('thread/turns/list',{threadId,cursor:turnCursor || undefined,
-            limit:10,itemsView:'full',sortDirection:'desc'});
-          turns = page.data.slice().reverse();
-          cursor = page.nextCursor;
-          if (cursor && cursor === turnCursor) cursor = null;
-        } catch(err) {
-          if (!first) throw err;
-          const result = await rpc('thread/read',{threadId,includeTurns:true});
-          turns = result.thread.turns || [];
+      const page = await rpc('thread/turns/list',{threadId,cursor:turnCursor || undefined,
+        limit:older ? 20 : 10,itemsView:'notLoaded',sortDirection:'desc'});
+      if (stamp !== generation) return;
+      async function loadTurn(turn) {
+        const items = [...(turn.items || [])];
+        if (turn.itemsView === 'notLoaded') {
+          let cursor;
+          do {
+            const part = await rpc('thread/items/list',{threadId,turnId:turn.id,cursor,limit:64,
+              deferOutput:{commandExecution:true,mcpToolCall:true}});
+            if (stamp !== generation) return [];
+            for (const entry of part.data) {
+              if (entry.outputDeferred) entry.item.lazyTurn = turn.id;
+              items.push(entry.item);
+            }
+            cursor = part.nextCursor;
+          } while (cursor);
         }
+        return items;
+      }
+      for (let i = 0; i < page.data.length;) {
+        const group = page.data.slice(i,i + (i === 0 ? 1 : 4));
+        const loaded = await Promise.all(group.map(loadTurn));
         if (stamp !== generation) return;
-        if (!older) {
-          for (const turn of turns) if (turn.status === 'inProgress') running = turn.id;
-        }
-        const items = turns.flatMap(turn => turn.items || []);
-        for (let i = turns.length - 1; i >= 0; i--) {
-          const turn = turns[i];
+        i += group.length;
+        for (const [index, turn] of group.entries()) {
+          const items = loaded[index];
+          if (!older && turn.status === 'inProgress') running = turn.id;
           if (turn.status === 'interrupted') settleInterruptedQuestions(threadId,turn.id);
-          for (const item of (turn.items || []).slice().reverse()) {
+          for (const item of items.slice().reverse()) {
             observeAnswers(threadId,item);
             const text = legacyReply(item);
             if (text) legacyReplies.push(text);
             const q = recoverAsyncQuestion(threadId,item,turn.id);
             if (q && legacyReplies.some(text=>answersInText(q,text))) resolveQuestion(q,'answered');
           }
+          const fragment = document.createDocumentFragment();
+          const firstVisible = messageRows.firstElementChild;
+          const offset = firstVisible?.getBoundingClientRect().top;
+          for (const item of items) {
+            putItem(item,fragment);
+            const q = recoverAsyncQuestion(threadId,item,turn.id);
+            if (q) renderQuestion(q);
+          }
+          messageRows.prepend(fragment);
+          if (firstVisible) transcript.scrollTop += firstVisible.getBoundingClientRect().top - offset;
+          else transcript.scrollTop = transcript.scrollHeight;
         }
-        available += items.filter(isMessage).length;
-        historyItems = [...items, ...historyItems];
-        turnCursor = cursor || null;
-        first = false;
       }
-      const fragment = document.createDocumentFragment();
-      let cut = historyItems.length;
-      while (cut > 0) {
-        if (isMessage(historyItems[cut - 1]) && remaining === 0) break;
-        if (isMessage(historyItems[cut - 1])) remaining--;
-        cut--;
-      }
-      const batch = historyItems.splice(cut);
-      const firstVisible = messageRows.firstElementChild;
-      const offset = firstVisible?.getBoundingClientRect().top;
-      for (const item of batch) {
-        putItem(item,fragment);
-        const q = recoverAsyncQuestion(threadId,item);
-        if (q) renderQuestion(q);
-      }
-      messageRows.prepend(fragment);
+      historyRetry = '';
+      turnCursor = page.nextCursor || null;
       for (const q of questionList(threadId))
         if (q.structured && q.state !== 'disconnected') renderQuestion(q);
-      if (older && firstVisible) transcript.scrollTop += firstVisible.getBoundingClientRect().top - offset;
-      else transcript.scrollTop = transcript.scrollHeight;
+    } catch (err) {
+      if (stamp === generation) historyRetry = older ? 'older' : 'first';
+      throw err;
     } finally {
       if (stamp === generation) {
         historyLoading = false;
@@ -1004,8 +1033,8 @@
       }
     }
   }
-  async function selectThread(thread) {
-    if (busy) return;
+  async function selectThread(thread, modelReady) {
+    if (busy && !restoringQuestion) return;
     newDraft(false);
     const stamp = generation;
     active = thread;
@@ -1017,15 +1046,18 @@
     restoringQuestion = true;
     controls();
     try {
-      if (adminView() && !thread.archived) {
-        const result = await rpc('thread/resume',{threadId:thread.id});
-        if (stamp !== generation) return;
-        if (result.model && models.some(m => m.model === result.model)) {
-          model.value = result.model;
-          loadEffort(result.reasoningEffort);
+      await Promise.all([history(), (async () => {
+        if (adminView() && !thread.archived) {
+          const result = await rpc('thread/resume',{threadId:thread.id});
+          if (stamp !== generation) return;
+          await modelReady;
+          if (stamp !== generation) return;
+          if (result.model && models.some(m => m.model === result.model)) {
+            model.value = result.model;
+            loadEffort(result.reasoningEffort);
+          }
         }
-      }
-      await history();
+      })()]);
       if (stamp === generation) {
         for (const q of questionList(thread.id)) if (q.state === 'disconnected') resolveQuestion(q,'closed');
         if (!panel.hidden) showQuestion();
@@ -1043,12 +1075,13 @@
     retryDelay = Math.min(10000, retryDelay * 2);
   }
   function connect() {
-    if (!window.clAccount?.signed) { window.clAccount?.check(); return; }
+    if (window.clAccount?.checked && !window.clAccount.signed) { window.clAccount.check(); return; }
     if (ws && ws.readyState !== WebSocket.CLOSED) return;
     clearTimeout(retryTimer);
     const url = new URL('/api/codex/socket',location.href);
     url.protocol = 'wss:';
-    const connection = new WebSocket(url);
+    const warm=window.clEarlySocket;window.clEarlySocket=null;
+    const connection=warm && warm.readyState<=WebSocket.OPEN ? warm : new WebSocket(url);
     ws = connection;
     const openDeadline = setTimeout(() => connection.close(), 10000);
     connection.onmessage = e => {
@@ -1059,15 +1092,30 @@
       clearTimeout(openDeadline);
       const initDeadline = setTimeout(() => connection.close(), 10000);
       try {
-        await rpc('initialize');
+        let signed;
+        if(connection.accountReady) {
+          signed=await connection.accountReady;
+          if(signed===null)throw new Error('Codex 连接初始化失败');
+        } else {
+          await rpc('initialize');
+          if(ws!==connection || connection.readyState!==WebSocket.OPEN)return;
+          connection.send(JSON.stringify({method:'initialized'}));
+          signed=Boolean((await rpc('account/read')).account);
+        }
         clearTimeout(initDeadline);
-        if (ws !== connection || connection.readyState !== WebSocket.OPEN) return;
-        connection.send(JSON.stringify({method:'initialized'}));
+        if(ws!==connection || connection.readyState!==WebSocket.OPEN)return;
+        window.clAccount?.accept(signed);
+        if(!signed){connection.close();return;}
         ready = true;
         controls();
         retryDelay = 1000;
+        const stamp = generation;
+        const threadPage = loadThreads();
+        const modelReady = loadModels().then(controls).catch(showError);
+        loadProjects().catch(showError);
         refreshQuota();
-        await Promise.all([loadProjects(),loadModels(),loadThreads()]);
+        await threadPage;
+        if (ws !== connection || generation !== stamp) return;
         loadBots().catch(() => {});
         const id = selection();
         let previous = threads.find(thread => thread.id === id);
@@ -1079,7 +1127,7 @@
         }
         const waiting = threads.find(thread => thread.status?.activeFlags?.includes('waitingOnUserInput'));
         const target = active || waiting || previous || threads[0];
-        if (target) await selectThread(target);
+        if (target && generation === stamp) await selectThread(target,modelReady);
       } catch(err) {
         if (ws === connection && connection.readyState === WebSocket.OPEN) {
           showError(err);
@@ -1090,6 +1138,7 @@
       }
       controls();
     };
+    if(connection===warm && connection.readyState===WebSocket.OPEN)queueMicrotask(connection.onopen);
     connection.onclose = () => {
       clearTimeout(openDeadline);
       ready = false;
@@ -1299,11 +1348,11 @@
   byId('codex-open-question').onclick=()=>showQuestion();
   byId('codex-question-later').onclick=()=>dialog.close();
   byId('codex-workspace').onchange=()=>{loadThreads().catch(showError);controls();};
-  archived.onchange=()=>loadThreads().catch(showError);
+  byId('codex-current').onchange=archived.onchange=()=>loadThreads().catch(showError);
   model.onchange=()=>loadEffort();
   click('codex-new',newDraft);
   click('codex-more',()=>loadThreads(true));
-  click('codex-old-messages',()=>history(true));
+  click('codex-old-messages',()=>history(historyRetry !== 'first'));
   click('codex-stop',async()=>{
     if (active && running) await rpc('turn/interrupt',{threadId:active.id,turnId:running});
   });
@@ -1333,7 +1382,7 @@
   click('codex-unarchive',async()=>{
     if (!active?.archived) return;
     await rpc('thread/unarchive',{threadId:active.id});
-    archived.checked=false;
+    byId('codex-current').checked=true;
     await selectThread({...active,archived:false});
     await loadThreads();
   });

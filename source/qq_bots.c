@@ -77,8 +77,8 @@ static int owner_valid(const char *owner) {
 }
 
 static int link_valid(const char *url) {
-    static const char first[]="https://bot.q.qq.com/", second[]="https://q.qq.com/";
-    if(strncmp(url,first,sizeof(first)-1)&&strncmp(url,second,sizeof(second)-1)) return 0;
+    static const char first[]="https://bot.q.qq.com/", second[]="https://q.qq.com/", third[]="https://qun.qq.com/";
+    if(strncmp(url,first,sizeof(first)-1)&&strncmp(url,second,sizeof(second)-1)&&strncmp(url,third,sizeof(third)-1)) return 0;
     if(strlen(url)>=256) return 0;
     for(const unsigned char *p=(const unsigned char *)url;*p;p++) if(*p<33||*p>126||*p=='\\') return 0;
     return 1;
@@ -711,6 +711,35 @@ static int change(struct mg_connection *conn,const char *operation,const char *i
     return reply(conn,204,"application/json","",NULL,0);
 }
 
+static int open_chat(struct mg_connection *conn,const char *id) {
+    char secret[257],auth[4096]="",url[256]="";
+    time_t expires=0;
+    pthread_mutex_lock(&guard);
+    bot *b=find(id);
+    if(b) {
+        strcpy(secret,b->secret);
+        if(b->token_expires>time(NULL)) strcpy(auth,b->auth);
+    }
+    pthread_mutex_unlock(&guard);
+    if(!b)return failure(conn,404,"机器人已删除");
+    for(int attempt=0;attempt<2;attempt++) {
+        if(!*auth && !token(id,secret,auth,sizeof(auth),&expires))
+            return failure(conn,503,"无法取得 QQ 授权，请检查机器人凭据或网络");
+        json_object *body=json_object_new_object(), *reply=NULL;
+        long status=qq_http(CHAT_API "/v2/generate_url_link",auth,id,body,&reply);
+        json_object_put(body);
+        const char *link=json_text(value(reply,"data"),"url");
+        if(status==200 && link_valid(link))strcpy(url,link);
+        if(reply)json_object_put(reply);
+        if(status!=401)break;
+        auth[0]=0;
+    }
+    if(!*url)return failure(conn,503,"QQ 暂未返回会话链接，请稍后重试");
+    json_object *result=json_object_new_object();
+    string(result,"url",url);
+    return response_json(conn,200,result);
+}
+
 int qq_handle(struct mg_connection *conn,const char *path,const char *method) {
     if(!available) return failure(conn,503,"QQ 机器人管理暂不可用");
     if(!strcmp(path,"/api/qq/bots")&&!strcmp(method,"GET"))return list_bots(conn);
@@ -722,6 +751,7 @@ int qq_handle(struct mg_connection *conn,const char *path,const char *method) {
     int result;
     if(!id_valid(id))result=failure(conn,400,"请输入 QQ 机器人 AppID");
     else if(!strcmp(operation,"add"))result=add(conn,id,json_text(form,"key"));
+    else if(!strcmp(operation,"chat"))result=open_chat(conn,id);
     else result=change(conn,operation,id,form);
     json_object_put(form);
     return result;

@@ -3,7 +3,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CodexLink · 设备管理</title>
-<link rel="stylesheet" href="/terminal-assets/xterm.css">
+<script>
+if (!location.hash || location.hash==='#codex') {
+  window.clEarlySocket=new WebSocket('wss://'+location.host+'/api/codex/socket');
+  const early=window.clEarlySocket;
+  early.accountReady=new Promise(resolve=>{
+    early.addEventListener('open',()=>early.send(JSON.stringify({id:-1,method:'initialize',params:{}})),{once:true});
+    const reply=e=>{
+      let msg;try{msg=JSON.parse(e.data);}catch{return;}
+      if(msg.id===-1 && !msg.error){
+        early.send(JSON.stringify({method:'initialized'}));
+        early.send(JSON.stringify({id:-2,method:'account/read',params:{}}));
+      } else if(msg.id===-2 || msg.id===-1) {
+        early.removeEventListener('message',reply);
+        resolve(msg.error ? null : Boolean(msg.result?.account));
+      }
+    };
+    early.addEventListener('message',reply);
+    early.addEventListener('close',()=>resolve(null),{once:true});
+  });
+  setTimeout(()=>{if(window.clEarlySocket){window.clEarlySocket.close();window.clEarlySocket=null;}},4000);
+}
+</script>
+<link rel="preload" href="/assets/onboard.js" as="script">
+<link rel="preload" href="/assets/codex.js" as="script">
 <link rel="stylesheet" href="/assets/theme.css">
 <style>
 a[data-admin]:not([href]){text-decoration:underline;cursor:pointer}
@@ -35,7 +58,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-sidebar,.codex-chat{min-width:0;margin-bottom:0}
 .codex-sidebar label,.codex-sidebar .actions{margin-bottom:9px}
 #codex-workspace-actions{flex-wrap:nowrap;gap:6px}
-#computer-open{margin-left:auto;inline-size:6.5em;min-inline-size:6.5em;white-space:nowrap;padding-inline:3px}
+#computer-open{margin-left:auto;inline-size:6.5em;min-inline-size:6.5em;white-space:nowrap}
 #computer-actions{gap:12px;margin-block-start:16px}
 #computer-form[hidden] ~ #computer-actions #computer-start{display:none}
 #saved-wifi small{display:block}
@@ -58,7 +81,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-thread-title{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline:7px}
 .codex-thread:has(.codex-thread-title[aria-pressed=true])>button:hover:not(:disabled){background:#c6e3d4}
 .codex-thread-action{box-sizing:border-box;font-size:.8rem;inline-size:3em;inline-size:3ic;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.codex-thread-action[data-action=bind]{inline-size:4.8em;inline-size:4.8ic}
+.codex-thread-action[data-action=bind]{inline-size:5.4em;inline-size:5.4ic}
 .codex-thread-top{display:flex;justify-content:space-between;gap:8px}
 #codex-old-messages{display:block;margin:2px auto 8px}
 #codex-old-messages[hidden]{display:none}
@@ -145,6 +168,26 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #codex-image-preview:not([open]){display:none}
 #codex-image-preview::backdrop{background:#101b16a6}
 #codex-image-preview img{position:absolute;inset-inline-start:50%;top:50%;max-width:100%;max-height:100%;transform:translate(-50%,-50%);transform-origin:center;user-select:none}
+.usb-actions:has(#usb-platform){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+.usb-actions:has(#usb-platform)>label{min-width:0}
+.codex-sidebar{--thread-control-height:34px;padding:12px;align-self:start}
+.codex-sidebar label,.codex-sidebar .actions{margin:0}
+.codex-sidebar select{padding:3px 9px;height:var(--thread-control-height);font-size:16px}
+.codex-sidebar #codex-workspace-actions{margin:6px 0 10px}
+#codex-more{font-size:13px;padding:3px 8px;min-height:28px;line-height:1.3}
+.codex-thread-top{align-items:center;flex-wrap:wrap;gap:5px;border-top:1px solid #d8e6de;padding-top:8px}
+#codex-workspace-actions button,.codex-thread-top>button{box-sizing:border-box;font-size:16px;line-height:21px;height:var(--thread-control-height);padding:4px 9px;white-space:nowrap}
+.thread-filter{display:inline-flex;height:var(--thread-control-height);margin-right:auto;border:1px solid #adc5b8;border-radius:6px;overflow:hidden}
+.thread-filter label{display:block;position:relative;cursor:pointer}
+.thread-filter input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.thread-filter span{display:flex;align-items:center;height:100%;padding:0 6px;font:400 13px/19px system-ui,sans-serif;white-space:nowrap}
+.thread-filter input:checked+span{background:#d7ece0;color:#164b35;font-weight:650}
+.thread-filter input:focus-visible+span{outline:2px solid #36785a;outline-offset:-2px}
+.codex-threads{margin:6px 0 0;gap:3px}
+.codex-thread{height:var(--thread-control-height)}
+.codex-thread>button{min-height:0;padding-block:0}
+#codex-more{margin-top:5px}
+@media(min-width:661px){.codex-layout{grid-template-columns:minmax(276px,1fr) minmax(0,3fr)}}
 </style>
 <link rel="stylesheet" href="/assets/onboard.css">
 <header>
@@ -194,6 +237,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
     <h2>USB 局域网</h2>
     <div class="actions usb-actions" data-admin>
       <label>电脑系统 <select id="usb-platform" aria-label="电脑系统"></select></label>
+      <label>连接模式<select id="usb-connection-mode" disabled><option value="dhcp">DHCP</option><option value="bridge">桥接</option></select></label>
       <label id="usb-plan-label" hidden>连接方案
         <select id="usb-linux-plan" aria-label="Linux 连接方案">
           <option value="ecm" selected>方案一（默认）</option>
@@ -278,9 +322,10 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   </section>
 </div>
 <div id="codex-panel" class="cl-locked" data-panel="codex">
-<section id="cl-login" class="cl-login" aria-labelledby="cl-login-title">
+<section id="cl-login" class="cl-login cl-checking" aria-labelledby="cl-login-title">
   <div class="cl-login-inner">
     <div class="cl-terminal-icon" aria-hidden="true">›_</div>
+    <h2 class="cl-check-title">Codex</h2>
     <h2 id="cl-login-title">连接 Codex 账户</h2>
     <p class="cl-description" id="cl-login-description">正在检查设备登录状态…</p>
     <ol class="cl-steps" aria-label="登录进度"><li>获取授权码</li><li>登录并授权</li><li>返回对话</li></ol>
@@ -295,8 +340,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
     <section class="codex-sidebar">
       <label><select id="codex-workspace" aria-label="工作区"><option value="">全部工作区</option></select></label>
       <div class="actions" id="codex-workspace-actions"><button id="codex-add-project" data-admin type="button">添加</button><button id="codex-delete-project" data-admin type="button" disabled>删除</button><button id="computer-open" data-admin type="button">控制电脑</button></div>
-      <label class="inline"><input id="codex-archived" type="checkbox">显示已归档</label>
-      <div class="codex-thread-top"><button id="codex-new" data-admin type="button" disabled>新对话</button><button id="qq-bots-open" type="button">QQ 机器人</button></div>
+      <div class="codex-thread-top"><div class="thread-filter" role="radiogroup" aria-label="对话列表"><label><input id="codex-current" type="radio" name="thread-filter" checked><span>当前</span></label><label><input id="codex-archived" type="radio" name="thread-filter"><span>已归档</span></label></div><button id="codex-new" data-admin type="button" disabled>新对话</button><button id="qq-bots-open" type="button">QQ 机器人</button></div>
       <div class="codex-threads" id="codex-threads"></div>
       <button id="codex-more" type="button" hidden>更多对话</button>
     </section>
@@ -427,7 +471,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   <img id="codex-preview-image" alt="" draggable="false">
 </dialog>
 </main>
-<script src="/terminal-assets/xterm.js"></script>
+
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -665,7 +709,20 @@ function stopSSH() {
   socket=undefined;
   connection?.close();
 }
+let loadingTerminal=false;
+function loadTerminal() {
+  if (loadingTerminal) return;
+  loadingTerminal=true;
+  if (!document.querySelector('link[href="/terminal-assets/xterm.css"]')) {
+    const style=document.createElement('link');style.rel='stylesheet';style.href='/terminal-assets/xterm.css';document.head.append(style);
+  }
+  const script=document.createElement('script');script.src='/terminal-assets/xterm.js';
+  script.onload=()=>{loadingTerminal=false;connectSSH();};
+  script.onerror=()=>{loadingTerminal=false;script.remove();if(activePanel==='ssh')setTimeout(connectSSH,1500);};
+  document.head.append(script);
+}
 function connectSSH() {
+  if (activePanel==='ssh' && !chooser && !window.Terminal) {loadTerminal();return;}
   if (activePanel !== 'ssh' || chooser || socket || sshRetry || !window.Terminal) return;
   if (!terminal) {
     terminal=new Terminal({cols:40,rows:17,cursorBlink:true,theme:{background:'#000000'}});
@@ -835,6 +892,7 @@ function renderUSBHelp() {
   const mediaBusy = networkBusy || usbStatus?.viaUSB;
   const settingsLocked = networkBusy || ['ecm','ncm','rndis'].includes(usbStatus?.mode);
   $('usb-platform').disabled = settingsLocked;
+  $('usb-connection-mode').disabled = settingsLocked || !usbStatus;
   $('usb-plan-label').hidden = !linux;
   $('usb-linux-plan').disabled = settingsLocked;
   $('usb-help').textContent = win7 ? '安装驱动' : '无法连接？';
@@ -867,16 +925,19 @@ function usbHelpMessage(text, error = false) {
 async function refreshUSB() {
   const status = await api('usb');
   usbStatus = status;
+  if(!usbBusy)$('usb-connection-mode').value=status.connectionMode;
   if (adminView() && status.computer) renderComputerButton(status.computer);
   const online = ['ncm','ecm','rndis'].includes(status.mode);
   $('usb-state').textContent = online ? (status.linkUp ? 'USB 网卡已连接' : 'USB 网卡已开启，等待电脑识别') +
     (status.mode === 'rndis' ? ' · 兼容模式' : '') :
     status.mode === 'drivers' ? '正在使用 USB 驱动盘' : 'USB 网卡已关闭';
+  if(online && status.connectionMode==='bridge') $('usb-state').textContent += status.bridgeState==='active'?' · IPv4 桥接中':status.linkUp?' · 等待上级网络':' · 桥接';
   $('usb-toggle').textContent = online ? '关闭 USB 网卡' : '打开 USB 网卡';
   $('usb-toggle').disabled = usbBusy || status.mode === 'drivers' || (!online && !status.systems.length);
   $('usb-details').hidden = !online;
-  const address = 'https://codexlink.local/';
-  $('usb-gateway').textContent = 'codexlink.local';
+  const host = status.connectionMode==='bridge' && /^\d+\.\d+\.\d+\.\d+$/.test(current?.ip) ? current.ip : 'codexlink.local';
+  const address = 'https://'+host+'/';
+  $('usb-gateway').textContent = host;
   setActionLink($('usb-gateway'),address);
   const devices = status.devices.map(device=>[device.name,device.ip,device.mac].filter(Boolean).join(' · '));
   $('usb-clients').replaceChildren(...(devices.length ? devices : ['暂无已连接设备'])
@@ -926,6 +987,13 @@ $('usb-help').onclick = () => {
   renderUSBHelp();
   if (value('usb-platform') === 'macos') return;
   refreshUSB().catch(err=>usbHelpMessage(err.message,true));
+};
+$('usb-connection-mode').onchange=async()=>{
+  if(usbBusy)return;
+  usbBusy=true;renderUSBHelp();$('usb-toggle').disabled=true;
+  try {await api('usb',{Mode:'connection-mode',ConnectionMode:value('usb-connection-mode')});}
+  catch(err){notice(err.message,true);}
+  finally{usbBusy=false;refreshUSB().catch(err=>notice(err.message,true));}
 };
 $('usb-platform').onchange = renderUSBHelp;
 $('usb-linux-plan').onchange = renderUSBHelp;
@@ -1164,7 +1232,7 @@ $('proxy-domain-form').onsubmit=async event=>{
   } catch(err) { $('proxy-domain-status').textContent=err.message; }
   finally {button.disabled=false;}
 };
-const sessionReady = api('session').then(session => {
+const sessionReady = Promise.resolve().then(() => {
   siteRole = 'admin';
   document.documentElement.dataset.role = siteRole;
   if (!adminView()) {

@@ -27,7 +27,7 @@ function tab(history,storage=new Map(),turnStatus="completed"){
  const thread={id:'thread-a',name:'测试'};
  const context={
    document:{getElementById:node,addEventListener(){},createElement(){return new Node();},createDocumentFragment(){return Object.assign(new Node(),{fragment:true});}},
-   window:{addEventListener(){}},location:{href:'https://localhost/'},URL,TextEncoder,sessionStorage,localStorage:sessionStorage,siteRole:'admin',adminView:()=>true,
+   window:{addEventListener(){},clAccount:{signed:true,accept(value){this.signed=value;}}},location:{href:'https://localhost/'},URL,TextEncoder,sessionStorage,localStorage:sessionStorage,siteRole:'admin',adminView:()=>true,
    sessionReady:new Promise(()=>{}),setInterval(){},setTimeout(){return 1;},clearTimeout(){},notice(){},Option:class {},
    WebSocket:class {
      static OPEN=1;static CLOSED=3;
@@ -37,7 +37,7 @@ function tab(history,storage=new Map(),turnStatus="completed"){
        sent.push(msg);
        if(!msg.id)return;
        const results={
-         'thread/list':{data:[thread]},'thread/read':{thread},'thread/turns/list':{data:[{id:'turn-a',status:turnStatus,items:history}]},
+         'account/read':{account:context.window.clAccount.signed?{}:null},'thread/list':{data:[thread]},'thread/read':{thread},'thread/turns/list':{data:[{id:'turn-a',status:turnStatus,items:history}]},
          'thread/resume':{thread},'project/list':{data:[]},'model/list':{data:[]},'account/rateLimits/read':{},
          'turn/start':{turn:{status:'completed'}},'codexlink/answer':{}
        };
@@ -57,6 +57,10 @@ const question={id:20,method:'item/tool/requestUserInput',params:{threadId:'thre
 const resolved={method:'serverRequest/resolved',params:{threadId:'thread-a',requestId:20}};
 async function enter(t){t.context.window.openCodexPanel();await t.context.connection.onopen();}
 (async()=>{
+ const unsigned=tab([]);
+ unsigned.context.window.clAccount.signed=false;
+ await enter(unsigned);
+ assert(!unsigned.sent.some(x=>x.method==='thread/list'),'signed-out visits must wait for login');
  const storage=new Map();
  const ended=tab([],storage);
  await enter(ended);

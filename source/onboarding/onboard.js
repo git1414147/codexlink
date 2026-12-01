@@ -5,10 +5,12 @@
     el(id).textContent=value; el(id).classList.toggle('error',error);
   };
   let fetching=false, changing=false, lastCheck=0, stage='';
-  const account = window.clAccount = {signed:false,check};
+  const account = window.clAccount = {signed:false,checked:false,check,accept:signed=>render({signed})};
   function render(a) {
+    if (typeof a?.signed !== 'boolean') throw new Error('登录状态未知');
     const becameSigned=!account.signed && a.signed;
-    account.signed=a.signed;stage=a.step || '';
+    el('cl-login').classList.remove('cl-checking');
+    account.checked=true;account.signed=a.signed;stage=a.step || '';
     panel.classList.toggle('cl-locked',!a.signed);el('cl-login').hidden=a.signed;
     if(a.signed){el('cl-code').textContent='';el('cl-auth-link').removeAttribute('href');if(becameSigned)window.openCodexPanel?.();return;}
     const top=panel.getBoundingClientRect().top+window.scrollY;
@@ -152,7 +154,7 @@
   el('cl-close').onclick=()=>dialog.close();dialog.addEventListener('cancel',e=>{if(working)e.preventDefault();});
   el('cl-sub-form').onsubmit=e=>{e.preventDefault();if(mode==='routes')submit('select',{indices:selectedIndices(),revision:sub.revision});else submit('save',{url:el('cl-url').value.trim()});};
   window.clSubscriptionRefresh=readSub;
-  sessionReady.then(()=>{if(!panel.hidden)check();if(activePanel==='network')readSub();});
+  sessionReady.then(()=>{if(activePanel==='network')readSub();});
   window.addEventListener('focus',()=>{if(!panel.hidden)check();});
   setInterval(()=>{if(!document.hidden && !panel.hidden && Date.now()-lastCheck>(stage==='waiting'||stage==='starting'?1800:20000))check();},2000);
 })();

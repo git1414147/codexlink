@@ -330,12 +330,16 @@ void usb_stop(void) {
     pthread_join(worker,NULL);
 }
 
+static int bridge_enabled(void) {
+    return access("/etc/systemd/system/multi-user.target.wants/codexlink-bridge.service",F_OK)==0;
+}
+
 static void add_client(json_object *clients,const char *ip,const char *mac,const char *name) {
     for (size_t i = 0; i < json_object_array_length(clients); i++)
         if (!strcmp(ip,json_text(json_object_array_get_idx(clients,i),"ip"))) return;
     struct in_addr address;
     if (inet_pton(AF_INET,ip,&address) != 1 ||
-        (ntohl(address.s_addr) & 0xffffff00u) != USB_LAN_SUBNET ||
+        (!bridge_enabled() && (ntohl(address.s_addr) & 0xffffff00u) != USB_LAN_SUBNET) ||
         strlen(mac) != 17 || strspn(mac,"0123456789abcdefABCDEF:") != 17) return;
     json_object *device = json_object_new_object();
     json_object_object_add(device,"ip",json_object_new_string(ip));
@@ -353,7 +357,7 @@ static json_object *usb_clients(int link_up) {
     json_object *clients = json_object_new_array();
     char line[512], ip[16], mac[32], name[128], ifname[IFNAMSIZ];
     if (!link_up) return clients;
-    FILE *file = fopen(USB_LEASES,"r");
+    FILE *file = bridge_enabled() ? NULL : fopen(USB_LEASES,"r");
     if (file) {
         long long expires;
         while (fgets(line,sizeof(line),file))
@@ -410,6 +414,10 @@ int usb_handle(struct mg_connection *conn, int interface) {
         pthread_mutex_lock(&lock);
         json_object *result = json_object_new_object(), *list = json_object_new_array();
         int link_up = usb_link_up();
+        char bridge_state[24]="waiting";
+        read_line("/run/codexlink-bridge/status",bridge_state,sizeof(bridge_state));
+        json_object_object_add(result,"connectionMode",json_object_new_string(bridge_enabled()?"bridge":"dhcp"));
+        json_object_object_add(result,"bridgeState",json_object_new_string(bridge_state));
         json_object_object_add(result,"mode",json_object_new_string(modes[current]));
         json_object_object_add(result,"gateway",json_object_new_string(USB_LAN_ADDRESS));
         json_object_object_add(result,"viaUSB",json_object_new_boolean(interface == USB_LAN_ACCESS));
@@ -442,7 +450,20 @@ int usb_handle(struct mg_connection *conn, int interface) {
     char token[sizeof(driver_token)] = "";
     int status = 204;
     pthread_mutex_lock(&lock);
-    if (!strncmp(mode,"computer-",9)) {
+    if (!strcmp(mode,"connection-mode")) {
+        const char *selection=json_text(form,"ConnectionMode");
+        int bridge=!strcmp(selection,"bridge");
+        if (current!=USB_OFF || driver_token[0]) { status=409; problem="请先关闭 USB 网卡"; }
+        else if (!bridge && strcmp(selection,"dhcp")) { status=400; problem="未知连接模式"; }
+        else if (bridge!=bridge_enabled()) {
+            const char *const args[]={"/usr/bin/systemctl",bridge?"enable":"disable","--now","codexlink-bridge.service",NULL};
+            if (run(args,NULL,NULL,0,15)) {
+                const char *const undo[]={"/usr/bin/systemctl",bridge?"disable":"enable","--now","codexlink-bridge.service",NULL};
+                run(undo,NULL,NULL,0,15);
+                status=500; problem="连接模式切换失败";
+            }
+        }
+    } else if (!strncmp(mode,"computer-",9)) {
         status = computer_action(form,interface,mode,&problem);
         if (status == 200) strcpy(token,computer_token);
     } else if (!strcmp(mode,"keepalive") || !strcmp(mode,"restore")) {

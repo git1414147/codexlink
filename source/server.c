@@ -249,8 +249,20 @@ static int asset_status(struct mg_connection *conn, const char *name, const char
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat info;
     if (fd < 0) return failure(conn, 404, "页面不存在");
+    const char *extra="";
+    const char *encoding=mg_get_header(conn,"Accept-Encoding");
+    if (encoding && strstr(encoding,"gzip") && !strstr(encoding,"gzip;q=0") && !fstat(fd,&info)) {
+        char gz[PATH_MAX];struct stat packed;
+        if(snprintf(gz,sizeof(gz),"%s.gz",path)<(int)sizeof(gz)) {
+            int z=open(gz,O_RDONLY|O_CLOEXEC);
+            if(z>=0 && !fstat(z,&packed) && S_ISREG(packed.st_mode) &&
+               packed.st_mtim.tv_sec==info.st_mtim.tv_sec && packed.st_mtim.tv_nsec==info.st_mtim.tv_nsec) {
+                close(fd);fd=z;extra="Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+            } else if(z>=0)close(z);
+        }
+    }
     int status = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) ?
-        file_reply(conn, code, type, "", fd, 0, info.st_size) : failure(conn, 404, "页面不存在");
+        file_reply(conn, code, type, extra, fd, 0, info.st_size) : failure(conn, 404, "页面不存在");
     close(fd);
     return status;
 }

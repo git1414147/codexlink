@@ -145,6 +145,40 @@ static int rpc_error(struct session *s, json_object *id, int code, const char *m
     return forward_json(s, obj, browser);
 }
 
+/* Item list pages carry an index for the UI. Single-item reads keep the full output. */
+static int compact_item_page(json_object *result) {
+    json_object *entries = value(result, "data"), *cursor;
+    if (!json_object_is_type(entries, json_type_array) ||
+        !json_object_object_get_ex(result, "backwardsCursor", &cursor)) return 0;
+    int changed = 0;
+    for (size_t i = 0; i < json_object_array_length(entries); i++) {
+        json_object *entry = json_object_array_get_idx(entries,i), *item = value(entry,"item");
+        if (!item || !value(entry,"turnId")) continue;
+        const char *type = json_text(item,"type");
+        const char *tools[] = {"commandExecution","mcpToolCall","dynamicToolCall","functionCallOutput",
+            "fileChange","webSearch","collabAgentToolCall","subAgentActivity",NULL};
+        int tool = 0;
+        while (tools[tool] && strcmp(type,tools[tool])) tool++;
+        if (!tools[tool]) continue;
+        json_object *brief = json_object_new_object();
+        const char *fields[] = {"id","type","status","command","tool","name","query",NULL};
+        for (size_t j = 0; fields[j]; j++) {
+            const char *text = json_text(item,fields[j]);
+            if (!*text) continue;
+            size_t n = strlen(text);
+            if (n > 180 && j > 2) {
+                n = 180;
+                while (n && ((unsigned char)text[n] & 0xc0) == 0x80) n--;
+            }
+            json_object_object_add(brief,fields[j],json_object_new_string_len(text,n));
+        }
+        json_object_object_add(entry,"item",brief);
+        json_object_object_add(entry,"outputDeferred",json_object_new_boolean(1));
+        changed = 1;
+    }
+    return changed;
+}
+
 static int receive_codex_message(struct session *s, const char *data, size_t length) {
     json_object *obj = json_tokener_parse(data);
     if (!obj) return -1;
@@ -178,6 +212,7 @@ static int receive_codex_message(struct session *s, const char *data, size_t len
             pthread_mutex_unlock(&s->lock);
         }
     }
+    if (id && compact_item_page(value(obj,"result"))) return forward_json(s,obj,1);
     result = mg_websocket_write(s->browser, MG_WEBSOCKET_OPCODE_TEXT, data, length) <= 0 ? -1 : 0;
     json_object_put(obj);
     return result;
@@ -230,10 +265,12 @@ static void *relay_codex(void *pointer) {
 }
 
 static const struct { const char *method, *fields; } allowed[] = {
-    {"thread/list","cursor limit projectId archived sortKey"}, {"thread/read","threadId includeTurns"},
+    {"thread/list","cursor limit projectId archived sortKey useStateDbOnly"}, {"thread/read","threadId includeTurns"},
     {"thread/turns/list","threadId cursor limit sortDirection itemsView"}, {"thread/resume","threadId"},
+    {"thread/items/list","threadId turnId cursor limit deferOutput"},
+    {"thread/items/read","threadId turnId itemIds"},
     {"thread/start","cwd projectId model"}, {"thread/delete","threadId"}, {"thread/name/set","threadId name"},
-    {"thread/unarchive","threadId"}, {"model/list","cursor limit"}, {"account/rateLimits/read",""},
+    {"thread/unarchive","threadId"}, {"model/list","cursor limit"}, {"account/rateLimits/read",""}, {"account/read",""},
     {"project/list","cursor limit"}, {"project/create","name roots idempotencyKey"}, {"project/delete","projectId"},
     {"turn/start","threadId input clientUserMessageId model effort"},
     {"turn/steer","threadId input clientUserMessageId expectedTurnId"}, {"turn/interrupt","threadId turnId"}
@@ -351,7 +388,9 @@ static int send_codex(struct session *s, json_object *message) {
         }
     }
     if (!strcmp(method, "model/list")) flag(out, "includeHidden", 0);
-    if (!strcmp(method, "thread/list")) flag(out, "currentAccountOnly", 1);
+    if (!strcmp(method, "thread/list")) {
+        flag(out, "currentAccountOnly", 1);
+    }
     if (!strcmp(method, "thread/start") || !strcmp(method, "thread/resume")) {
             json_object_object_add(out, "developerInstructions", json_object_new_string(
                 "CodexLink can show images inline. To send an image to the user, copy the PNG, JPEG, GIF or WebP "
