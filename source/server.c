@@ -280,6 +280,8 @@ static int dispatch(struct mg_connection *conn) {
     int read = !strcmp(method, "GET") || !strcmp(method, "HEAD");
     int network = codexlink_local_interface(conn);
     if (!network) return failure(conn, 403, "请通过 Wi-Fi 或 USB 局域网访问");
+    int navigation = device_navigation(conn, network);
+    if (navigation) return navigation;
     if (!req->is_ssl) return device_handle(conn);
     if (read && !strcmp(path, "/assets/theme.css")) return asset(conn, "theme.css", "text/css; charset=utf-8");
     int dav = !strcmp(path, "/webdav") || !strncmp(path, "/webdav/", 8);
@@ -306,8 +308,6 @@ static int dispatch(struct mg_connection *conn) {
     if (read && !strcmp(path, "/login")) return asset(conn, "login.html", "text/html; charset=utf-8");
     if (read && !strcmp(path, "/")) {
         enum access_role role = auth_role(conn, 0);
-        int chooser = network == USB_LAN_ACCESS ? 0 : device_chooser(conn);
-        if (chooser) return chooser;
         return role ? asset(conn, "index.html", "text/html; charset=utf-8") :
             asset_status(conn, "login.html", "text/html; charset=utf-8", 401);
     }

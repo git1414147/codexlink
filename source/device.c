@@ -431,6 +431,7 @@ static int http_status(const char *host, unsigned port, const char *path, char *
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return 0;
     int status = 0;
+    char small[2049], *result = small;
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         if (errno != EINPROGRESS) goto done;
         struct pollfd pending = {.fd = fd, .events = POLLOUT};
@@ -446,10 +447,15 @@ static int http_status(const char *host, unsigned port, const char *path, char *
     char query[160];
     int n = snprintf(query, sizeof(query), "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host);
     if (n <= 0 || (size_t)n >= sizeof(query) || send(fd, query, (size_t)n, MSG_NOSIGNAL) != n) goto done;
-    char result[2049];
+    size_t limit = sizeof(small);
+    if (capacity > limit) {
+        limit = capacity + 512;
+        result = malloc(limit);
+        if (!result) goto done;
+    }
     size_t count = 0;
-    while (count < sizeof(result)-1) {
-        ssize_t got = recv(fd, result+count, sizeof(result)-1-count, 0);
+    while (count < limit-1) {
+        ssize_t got = recv(fd, result+count, limit-1-count, 0);
         if (got <= 0) break;
         count += (size_t)got;
     }
@@ -458,6 +464,7 @@ static int http_status(const char *host, unsigned port, const char *path, char *
     char *content = strstr(result, "\r\n\r\n");
     if (content && capacity) snprintf(body, capacity, "%s", content+4);
 done:
+    if (result != small) free(result);
     close(fd);
     return status;
 }
@@ -481,11 +488,11 @@ static int on_wlan_subnet(const char *address) {
 static json_object *discover(int *has_owner) {
     const char *command[] = {"/usr/bin/avahi-browse", "--resolve", "--terminate", "--parsable",
                              "--ignore-local", "_codexlink._tcp", NULL};
-    char result[8192];
+    char result[32768];
     json_object *nodes = json_object_new_array();
     if (run(command, NULL, result, sizeof(result), 2)) return nodes;
     char *context, *line = strtok_r(result, "\n", &context);
-    for (; line && json_object_array_length(nodes) < 16; line = strtok_r(NULL, "\n", &context)) {
+    for (; line; line = strtok_r(NULL, "\n", &context)) {
         char *values[10], *next = line;
         size_t count = 0;
         while (next && count < 10) values[count++] = strsep(&next, ";");
@@ -497,6 +504,10 @@ static json_object *discover(int *has_owner) {
             strncmp(identity+7, host+10, 4) || !strncmp(identity+3, id, 8)) continue;
         char candidate[9];
         memcpy(candidate, identity+3, 8); candidate[8] = 0;
+        int duplicate = 0;
+        for (size_t i = 0; i < json_object_array_length(nodes); i++)
+            if (!strcmp(json_text(json_object_array_get_idx(nodes, i), "Host"), host)) duplicate = 1;
+        if (duplicate) continue;
         char health[512];
         if (http_status(values[7], 80, "/codexlink-health", health, sizeof(health)) != 200) continue;
         json_object *reported = json_tokener_parse(health), *reported_owner = NULL;
@@ -579,6 +590,32 @@ static int connect_saved_wifi(const char *name) {
         if (result > 0) notify(CONNECT);
         break;
     }
+    json_object_put(current);
+    pthread_mutex_unlock(&update_guard);
+    return result;
+}
+
+static int change_saved_password(const char *name, const char *password) {
+    pthread_mutex_lock(&update_guard);
+    json_object *current = settings_read(), *old = saved_wifi(current);
+    json_object *updated = json_object_new_array();
+    int found = 0;
+    for (size_t i = 0; i < json_object_array_length(old); i++) {
+        json_object *entry = json_object_array_get_idx(old,i);
+        if (!strcmp(name,json_text(entry,"SSID"))) {
+            json_object *copy = NULL;
+            if (json_object_deep_copy(entry,&copy,NULL) < 0) { found = -1; break; }
+            json_object_object_add(copy,"WiFiPassword",json_object_new_string(password));
+            json_object_array_add(updated,copy);
+            found = 1;
+        } else json_object_array_add(updated,json_object_get(entry));
+    }
+    int result = found;
+    if (found > 0) {
+        json_object *next = with_wifi(current,updated);
+        result = save(next) < 0 ? -1 : 1;
+        json_object_put(next);
+    } else json_object_put(updated);
     json_object_put(current);
     pthread_mutex_unlock(&update_guard);
     return result;
@@ -760,6 +797,31 @@ void device_stop(void) {
     json_object_put(probe_results);
 }
 
+static json_object *hotspot_clients(void) {
+    json_object *clients = json_object_new_array();
+    FILE *leases = fopen("/var/lib/misc/dnsmasq.leases", "r");
+    if (!leases) return clients;
+    char line[512];
+    time_t now = time(NULL);
+    struct in_addr gateway;
+    inet_pton(AF_INET, AP_ADDRESS, &gateway);
+    while (fgets(line, sizeof(line), leases)) {
+        char mac[18], ip[INET_ADDRSTRLEN], hostname[256];
+        struct in_addr address;
+        long long expires;
+        if (sscanf(line, "%lld %17s %15s %255s", &expires, mac, ip, hostname) != 4 ||
+            (expires && expires <= now) || inet_pton(AF_INET, ip, &address) != 1 ||
+            ((address.s_addr ^ gateway.s_addr) & htonl(0xffffff00u)) != 0) continue;
+        json_object *entry = json_object_new_object();
+        json_object_object_add(entry,"name",json_object_new_string(strcmp(hostname,"*") ? hostname : ""));
+        json_object_object_add(entry,"ip",json_object_new_string(ip));
+        json_object_object_add(entry,"mac",json_object_new_string(mac));
+        json_object_array_add(clients,entry);
+    }
+    fclose(leases);
+    return clients;
+}
+
 static int status_json(struct mg_connection *conn) {
     json_object *result = json_object_new_object();
     const char *names[] = {"SSID", "Address", "Gateway", "DNS", NULL};
@@ -770,6 +832,7 @@ static int status_json(struct mg_connection *conn) {
     (void)json_object_object_get_ex(settings, "Hidden", &hidden);
     json_object_object_add(result, "hidden", json_object_new_boolean(json_object_get_boolean(hidden)));
     json_object_object_add(result, "mode", json_object_new_string(mode));
+    int hotspot_mode = !strcmp(mode, "hotspot");
     json_object_object_add(result, "message", json_object_new_string(message));
     json_object_object_add(result, "ip", json_object_new_string(wifi_ip));
     json_object_object_add(result, "networks", json_object_get(networks));
@@ -796,6 +859,8 @@ static int status_json(struct mg_connection *conn) {
     pthread_mutex_unlock(&guard);
     json_object_object_add(result, "peers", listed);
     json_object_object_add(result, "hotspotSSID", json_object_new_string(ssid));
+    json_object_object_add(result, "hotspotGateway", json_object_new_string(AP_ADDRESS));
+    if (hotspot_mode) json_object_object_add(result, "hotspotClients", hotspot_clients());
     json_object_object_add(result, "shared", json_object_new_string("codexlink.local"));
     json_object_object_add(result, "viaUSB", json_object_new_boolean(codexlink_local_interface(conn) == USB_LAN_ACCESS));
     json_object_object_add(result, "fixed", json_object_new_string(hostname));
@@ -819,26 +884,130 @@ static const char *tunnel_state(void) {
     return "stopped";
 }
 
-int device_chooser(struct mg_connection *conn) {
-    const char *host = mg_get_header(conn, "Host");
-    if (!host || strcasecmp(host, "codexlink.local")) return 0;
+static json_object *tunnel_routes(void) {
+    json_object *routes = json_object_new_array();
+    char *body = malloc(32768);
+    if (!body) return routes;
+    json_object *document = http_status("127.0.0.1", 39149, "/config", body, 32768) == 200 ?
+                            json_tokener_parse(body) : NULL;
+    free(body);
+    json_object *config = NULL, *ingress = NULL;
+    if (json_object_object_get_ex(document, "config", &config) &&
+        json_object_object_get_ex(config, "ingress", &ingress) &&
+        json_object_is_type(ingress, json_type_array)) {
+        for (size_t i = 0; i < json_object_array_length(ingress); i++) {
+            json_object *rule = json_object_array_get_idx(ingress, i);
+            const char *host = json_text(rule, "hostname");
+            const char *domain = !strncmp(host, "*.", 2) ? host+2 : host;
+            const char *service = json_text(rule, "service"), *path = json_text(rule, "path");
+            if (!*domain || strlen(domain) > 253 ||
+                strspn(domain,"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-") != strlen(domain) ||
+                !*service || strpbrk(service,"@?#")) continue;
+            int management = host == domain && (!*path || !strcmp(path,"/")) &&
+                             (!strcmp(service,"https://localhost:443") || !strcmp(service,"https://localhost") ||
+                              !strcmp(service,"https://127.0.0.1:443") || !strcmp(service,"https://127.0.0.1") ||
+                              !strcmp(service,"https://[::1]:443") || !strcmp(service,"https://[::1]"));
+            json_object *route = json_object_new_object();
+            json_object_object_add(route,"hostname",json_object_new_string(host));
+            json_object_object_add(route,"service",json_object_new_string(service));
+            json_object_object_add(route,"path",json_object_new_string(path));
+            json_object_object_add(route,"management",json_object_new_boolean(management));
+            json_object_array_add(routes,route);
+        }
+    }
+    json_object_put(document);
+    return routes;
+}
+
+static int numeric_host(const char *host) {
+    char address[INET6_ADDRSTRLEN];
+    struct in_addr v4;
+    struct in6_addr v6;
+    const char *start = host;
+    size_t length;
+    if (*start == '[') {
+        start++;
+        const char *end = strchr(start, ']');
+        if (!end || (end[1] && end[1] != ':')) return 0;
+        length = (size_t)(end - start);
+    } else {
+        length = strcspn(start, ":");
+    }
+    if (!length || length >= sizeof(address)) return 0;
+    memcpy(address, start, length);
+    address[length] = 0;
+    return inet_pton(AF_INET, address, &v4) == 1 || inet_pton(AF_INET6, address, &v6) == 1;
+}
+
+static void chooser_link(FILE *page, const char *host) {
+    fprintf(page, "<a href=\"https://%s/\"><strong>CodexLink-%.*s</strong><small>%s</small>"
+                  "<span aria-hidden=\"true\">&rsaquo;</span></a>", host, 4, host + 10, host);
+}
+
+int device_navigation(struct mg_connection *conn, int network) {
+    const struct mg_request_info *req = mg_get_request_info(conn);
+    const char *path = req->local_uri, *host = mg_get_header(conn, "Host");
+    if (!host || (strcmp(req->request_method, "GET") && strcmp(req->request_method, "HEAD"))) return 0;
+    int home = !strcmp(path, "/"), listing = !strcmp(path, "/devices");
+    if (!home && !listing && strcmp(path, "/login")) return 0;
+
     pthread_mutex_lock(&guard);
-    if (!owner || strcmp(mode, "client") || !json_object_array_length(peers)) {
+    int wifi = network == WIFI_LAN_ACCESS && !strcmp(mode, "client");
+    int multiple = wifi && json_object_array_length(peers) > 0;
+    int shared = !strcasecmp(host, "codexlink.local") || !strcasecmp(host, "codexlink.local:80") ||
+                 !strcasecmp(host, "codexlink.local:443") || !strcasecmp(host, "codexlink.local.");
+    if (!listing && (wifi || network == USB_LAN_ACCESS) && numeric_host(host)) {
+        pthread_mutex_unlock(&guard);
+        char location[128];
+        snprintf(location, sizeof(location), "Location: https://%s%s\r\n",
+                 multiple ? hostname : "codexlink.local", path);
+        return reply(conn, 307, "text/plain", location, NULL, 0);
+    }
+    if (wifi && shared && listing && !multiple) {
+        pthread_mutex_unlock(&guard);
+        return reply(conn, 307, "text/plain", "Location: https://codexlink.local/\r\n", NULL, 0);
+    }
+    if (wifi && shared && (listing || (home && multiple)) && (!req->is_ssl || !listing)) {
+        pthread_mutex_unlock(&guard);
+        return reply(conn, 307, "text/plain", "Location: https://codexlink.local/devices\r\n", NULL, 0);
+    }
+    if (!wifi || !shared || !listing) {
         pthread_mutex_unlock(&guard);
         return 0;
     }
+
     char *html = NULL;
     size_t length = 0;
     FILE *page = open_memstream(&html, &length);
     if (!page) { pthread_mutex_unlock(&guard); return 0; }
-    fputs("<!doctype html><meta charset=utf-8><title>选择设备</title><h1>选择 CodexLink 设备</h1><ul>", page);
-    fprintf(page, "<li><a href=\"https://%s/\">%s</a></li>", hostname, hostname);
-    for (size_t i = 0; i < json_object_array_length(peers); i++) {
-        const char *peer_host = json_text(json_object_array_get_idx(peers, i), "Host");
-        fprintf(page, "<li><a href=\"https://%s/\">%s</a></li>", peer_host, peer_host);
-    }
+    fputs("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+          "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+          "<title>CodexLink · 选择设备</title>"
+          "<link rel=\"stylesheet\" href=\"/assets/theme.css\"><style>"
+          "html,body{height:100%;overflow:hidden;overscroll-behavior:none}"
+          "body{height:100vh;height:100dvh;display:flex;flex-direction:column}"
+          ".device-heading{flex:none;background:#12352a;color:#fff;"
+          "padding:clamp(13px,3vh,23px) max(18px,calc((100vw - 630px)/2))}"
+          "main{flex:1;min-height:0;padding:clamp(8px,2vw,20px);overflow:hidden}"
+          ".device-card{height:100%;display:flex;flex-direction:column;overflow:hidden;"
+          "background:#fff;border:1px solid #d8e6de;border-radius:13px}"
+          ".device-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;"
+          "padding:8px clamp(14px,3vw,23px)}"
+          ".device-list a{display:grid;grid-template-columns:minmax(0,1fr) auto;"
+          "align-items:center;gap:2px 12px;padding:10px 4px;color:#126348;"
+          "border-bottom:1px solid #e0eae4;text-decoration:none;overflow-wrap:anywhere}"
+          ".device-list a:last-child{border-bottom:0}"
+          ".device-list a:hover{background:#eef4f1}"
+          ".device-list span{grid-column:2;grid-row:1/3;font-size:22px}"
+          "</style></head><body>"
+          "<header class=\"device-heading\"><h1 id=\"title\">选择 CodexLink 设备</h1></header>"
+          "<main><section class=\"device-card\" aria-labelledby=\"title\">"
+          "<nav class=\"device-list\" aria-label=\"设备列表\">", page);
+    chooser_link(page, hostname);
+    for (size_t i = 0; i < json_object_array_length(peers); i++)
+        chooser_link(page, json_text(json_object_array_get_idx(peers, i), "Host"));
     pthread_mutex_unlock(&guard);
-    fputs("</ul>", page);
+    fputs("</nav></section></main></body></html>", page);
     fclose(page);
     int result = reply(conn, 200, "text/html; charset=utf-8", "", html, length);
     free(html);
@@ -851,8 +1020,9 @@ static int change_tunnel(struct mg_connection *conn, json_object *form) {
     if (!state_path(save_path, sizeof(save_path), "cloudflared-token")) return failure(conn, 500, "无法更新隧道");
     pthread_mutex_lock(&tunnel_guard);
     int code = 204;
-    if (!strcmp(action, "start")) {
-        if (access("/usr/local/bin/cloudflared", X_OK)) code = 503;
+    int start = !strcmp(action, "start");
+    if (start || !strcmp(action, "save")) {
+        if (start && access("/usr/local/bin/cloudflared", X_OK)) code = 503;
         else if (*token) {
             unsigned char decoded[3073];
             int size = base64_decode(decoded, token, sizeof(decoded)-1);
@@ -861,9 +1031,11 @@ static int change_tunnel(struct mg_connection *conn, json_object *form) {
             if (!data || !*json_text(data, "a") || !*json_text(data, "t") || !*json_text(data, "s")) code = 400;
             else if (write_atomic(save_path, token, strlen(token)) < 0) code = 500;
             if (data) json_object_put(data);
-        } else if (access(save_path, F_OK)) code = 400;
-        if (code == 204 && !fixture_mode &&
-            (tunnel_command("enable", NULL) || tunnel_command("restart", NULL))) code = 500;
+        } else if (!start || access(save_path, F_OK)) code = 400;
+        if (code == 204 && !fixture_mode) {
+            if (start && (tunnel_command("enable", NULL) || tunnel_command("restart", NULL))) code = 500;
+            if (!start && tunnel_command("try-restart", NULL)) code = 500;
+        }
     } else if (!strcmp(action, "stop") || !strcmp(action, "forget")) {
         if (!fixture_mode && tunnel_command("disable", "--now")) code = 500;
         if (code == 204 && !strcmp(action, "forget") && unlink(save_path) < 0 && errno != ENOENT) code = 500;
@@ -903,7 +1075,10 @@ int device_handle(struct mg_connection *conn) {
             auth_name(name, sizeof(name));
                 json_object_object_add(result, "username", json_object_new_string(name));
             json_object_object_add(result, "webdav", json_object_new_boolean(exists("webdav-enabled")));
-            json_object_object_add(result, "tunnel", json_object_new_string(tunnel_state()));
+            const char *tunnel = tunnel_state();
+            json_object_object_add(result, "tunnel", json_object_new_string(tunnel));
+            if (!strcmp(tunnel,"connected") || !strcmp(tunnel,"connecting"))
+                json_object_object_add(result, "tunnelRoutes", tunnel_routes());
             json_object_object_add(result, "tokenSaved", json_object_new_boolean(exists("cloudflared-token")));
             return response_json(conn, 200, result);
         }
@@ -923,7 +1098,8 @@ int device_handle(struct mg_connection *conn) {
     if (!strcmp(path, "/api/scan")) { notify(SCAN); return reply(conn, 202, "application/json", "", NULL, 0); }
     if (!strcmp(path, "/api/wifi/clear"))
         return clear_config() == 0 ? reply(conn, 202, "application/json", "", NULL, 0) : failure(conn, 500, "保存失败");
-    if (strcmp(path, "/api/wifi") && strcmp(path, "/api/wifi/delete") && strcmp(path, "/api/wifi/connect") && strcmp(path, "/api/hotspot") &&
+    if (strcmp(path, "/api/wifi") && strcmp(path, "/api/wifi/delete") && strcmp(path, "/api/wifi/connect") &&
+        strcmp(path, "/api/wifi/password") && strcmp(path, "/api/hotspot") &&
         strcmp(path, "/api/services/webdav") && strcmp(path, "/api/services/tunnel"))
         return failure(conn, 404, "页面不存在");
     json_object *form = request_json(conn);
@@ -934,6 +1110,17 @@ int device_handle(struct mg_connection *conn) {
         int changed = !*name ? 0 : !strcmp(path,"/api/wifi/connect") ? connect_saved_wifi(name) : delete_wifi(name);
         result = changed > 0 ? reply(conn, 202, "application/json", "", NULL, 0) :
             failure(conn, changed < 0 ? 500 : 404, changed < 0 ? "保存失败" : "找不到此 Wi-Fi");
+    } else if (!strcmp(path, "/api/wifi/password")) {
+        const char *name = json_text(form,"SSID"), *password = json_text(form,"WiFiPassword");
+        json_object *field = NULL;
+        if (!*name || !json_object_object_get_ex(form,"WiFiPassword",&field) ||
+            !json_object_is_type(field,json_type_string) || (*password && !valid_password(password,1)))
+            result = failure(conn,400,"请输入有效的 Wi-Fi 密码，开放网络可留空");
+        else {
+            int changed = change_saved_password(name,password);
+            result = changed > 0 ? reply(conn,204,"application/json","",NULL,0) :
+                failure(conn,changed < 0 ? 500 : 404,changed < 0 ? "保存失败" : "找不到此 Wi-Fi");
+        }
     } else if (!strcmp(path, "/api/services/tunnel")) result = change_tunnel(conn, form);
     else if (!strcmp(path, "/api/services/webdav")) {
         json_object *enabled;

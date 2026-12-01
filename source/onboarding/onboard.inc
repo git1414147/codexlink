@@ -5,7 +5,7 @@ static int onboarding_api(struct mg_connection *conn,const char *path,const char
     if (!status && strcmp(method,"POST")) return failure(conn,405,"此操作仅供管理员提交");
     if (status && strcmp(method,"GET") && strcmp(method,"HEAD")) return failure(conn,405,"请求方式无效");
     if (!status && (auth ? (strcmp(action,"start") && strcmp(action,"cancel")) :
-        (strcmp(action,"save") && strcmp(action,"refresh") && strcmp(action,"select")))) return failure(conn,404,"没有此操作");
+        (strcmp(action,"save") && strcmp(action,"refresh") && strcmp(action,"select") && strcmp(action,"latency")))) return failure(conn,404,"没有此操作");
     json_object *form=status ? NULL : request_json(conn);
     if (!status && !form) return failure(conn,400,"请求格式无效");
     const char *const argv[]={"/usr/bin/python3",auth ? "/usr/local/lib/codexlink-c/onboarding/account.py" :

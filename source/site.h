@@ -11,6 +11,7 @@ void computer_input_context(json_object *input, const char *thread);
 #define USB_LAN_IFACE "cxusb0"
 #define USB_LAN_ADDRESS "192.168.74.1"
 #define USB_LAN_SUBNET 0xc0a84a00u
+#define WIFI_LAN_ACCESS 3
 #define USB_LAN_ACCESS 4
 
 #define CODEX_IMAGE_ROUTE "/api/codex/images/"
@@ -58,7 +59,7 @@ int codex_attachment_path(const char *key, char *path, size_t size, int *image);
 int device_start(void);
 void device_stop(void);
 int device_handle(struct mg_connection *conn);
-int device_chooser(struct mg_connection *conn);
+int device_navigation(struct mg_connection *conn, int network);
 void usb_start(void);
 void usb_stop(void);
 int usb_handle(struct mg_connection *conn, int interface);

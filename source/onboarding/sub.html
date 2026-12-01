@@ -6,7 +6,10 @@
 </div>
 <dialog id="cl-sub-dialog" class="site-dialog cl-dialog" data-admin aria-labelledby="cl-dialog-title">
   <form id="cl-sub-form">
-    <h2 id="cl-dialog-title">添加订阅</h2>
+    <div class="cl-dialog-heading">
+      <h2 id="cl-dialog-title">添加订阅</h2>
+      <button id="cl-latency-test" type="button" hidden>测试节点</button>
+    </div>
     <div id="cl-url-box"><label for="cl-url">订阅网址</label><input id="cl-url" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096"></div>
     <div id="cl-routes-box" hidden><p class="cl-description">勾选要使用的节点，拖动右侧把手调整优先级。</p><div class="cl-count" id="cl-route-count"></div><div class="cl-routes" id="cl-routes"></div></div>
     <p class="cl-status" id="cl-modal-status" role="status"></p>

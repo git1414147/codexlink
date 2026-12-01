@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Manage a local Mihomo provider, keeping subscription credentials outside the web API."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import grp
 import hashlib
@@ -23,6 +24,7 @@ CONFIG = Path("/etc/mihomo/config.yaml")
 PROVIDER = Path("/var/lib/mihomo/subscription.yaml")
 META = ROOT / "proxy-subscription.json"
 LIMIT = 4194304
+LATENCY_BATCH = 24
 
 def atomic(path, data, mode, gid=-1):
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
@@ -87,7 +89,75 @@ def loaded():
 def view(state):
     names=list(state["nodes"])
     return dict(configured=bool(state["url"] and names),routes=names,selected=state["selected"],updated=state["updated"],
-                revision=hashlib.sha256(json.dumps([state["url"],names,state["selected"]],ensure_ascii=False).encode()).hexdigest())
+                revision=hashlib.sha256(json.dumps([state["url"],names,state["selected"],state["updated"]],ensure_ascii=False).encode()).hexdigest())
+
+
+def measure_latency(node):
+    if (str(node.get("type", "")).lower() in ("hysteria", "hysteria2", "tuic", "wireguard")
+            or node.get("network") in ("quic", "kcp")):
+        return {"status": "unsupported"}
+    host, port = node.get("server"), node.get("port")
+    if not isinstance(host, str) or not host or type(port) not in (int, str):
+        return {"status": "unreachable"}
+    try:
+        port = int(port)
+        if not 1 <= port <= 65535:
+            return {"status": "unreachable"}
+        addresses = socket.getaddrinfo(host.removeprefix("[").removesuffix("]"), port, type=socket.SOCK_STREAM)
+    except (OSError, ValueError, UnicodeError):
+        return {"status": "unreachable"}
+
+    timed_out = False
+    deadline = time.monotonic() + 2.5
+    for family, kind, proto, _, address in addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            with socket.socket(family, kind, proto) as connection:
+                connection.settimeout(min(1.25, remaining))
+                started = time.perf_counter()
+                connection.connect(address)
+                return {"status": "ok", "ms": max(1, round((time.perf_counter() - started) * 1000))}
+        except (socket.timeout, TimeoutError):
+            timed_out = True
+        except OSError:
+            continue
+    return {"status": "timeout" if timed_out else "unreachable"}
+
+
+def probe_routes(form):
+    check = form.get("check", "tcp")
+    if check == "codex":
+        import codex_probe
+        batch_limit = codex_probe.BATCH
+    elif check == "tcp":
+        batch_limit = LATENCY_BATCH
+    else:
+        raise ValueError("测试类型无效")
+    with (ROOT/"proxy-subscription.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        state = loaded()
+        if form.get("revision") != view(state)["revision"]:
+            raise ValueError("路线已更新，请重新打开路线选择")
+        nodes = state["nodes"]
+        names = list(nodes)
+        indices = form.get("indices")
+        if not isinstance(indices, list) or not 0 < len(indices) <= batch_limit or not all(
+                type(index) is int and 0 <= index < len(names) for index in indices):
+            raise ValueError("测试路线无效")
+        indices = list(dict.fromkeys(indices))
+
+    with (ROOT/"proxy-latency.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("设备正在测试节点，请稍后重试") from None
+        if check == "codex":
+            return {"results": codex_probe.check_routes([(index, names[index]) for index in indices], nodes)}
+        with ThreadPoolExecutor(max_workers=min(8, len(indices))) as workers:
+            measurements = workers.map(measure_latency, (nodes[names[index]] for index in indices))
+            return {"results": [{"index": index, **result} for index, result in zip(indices, measurements)]}
 
 def checkpoint(mode):
     previous={}
@@ -146,6 +216,8 @@ def apply(state):
         raise
 
 def perform(action,form):
+    if action == "latency":
+        return probe_routes(form)
     with (ROOT/"proxy-subscription.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         recover()

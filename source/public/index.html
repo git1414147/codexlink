@@ -30,6 +30,35 @@ if (!location.hash || location.hash==='#codex') {
 <link rel="stylesheet" href="/assets/theme.css">
 <style>
 a[data-admin]:not([href]){text-decoration:underline;cursor:pointer}
+.network-primary{display:block;margin:0;padding-bottom:13px;border-bottom:1px solid #d8e6de}
+.network-primary dt,.network-details dt{color:#48655a}
+.network-primary dd{font-size:clamp(21px,5vw,29px);font-weight:650;line-height:1.3;margin-top:3px}
+#network-summary a{color:inherit;text-decoration:none}
+.network-details{display:flex;flex-wrap:wrap;gap:8px 20px;margin:12px 0 0}
+.network-details>div{min-width:0}
+.network-details dd{overflow-wrap:anywhere}
+.network-clients,.tunnel-routes{margin-top:13px;padding-top:11px;border-top:1px solid #d8e6de}
+.network-clients h3,.tunnel-routes h3{font-size:15px;margin:0}
+.network-clients .file-list,.tunnel-routes .file-list{margin:4px 0 0}
+.network-clients .file-list li:first-child,.tunnel-routes .file-list li:first-child{border-top:0}
+.network-client-address{text-align:right}
+.network-client-address span{display:block}
+.wifi-field-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
+.wifi-field-heading label{font-weight:600}
+#join input::placeholder{font:inherit;font-weight:400;color:#64776e;opacity:1}
+.wifi-results{max-height:min(36vh,230px);overflow:auto;overscroll-behavior:contain;border:1px solid #d8e6de;border-radius:8px;padding:4px}
+.wifi-results button{display:block;width:100%;border:0;text-align:left;overflow-wrap:anywhere;padding:8px 10px}
+.wifi-results button:hover,.wifi-results button:focus-visible{background:#eef4f1}
+.wifi-row-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.wifi-row-actions button{padding:6px 8px;white-space:nowrap}
+.wifi-row-actions .wifi-saved-delete{background:#edf5ee;border-color:#cadece;color:#24543e}
+.wifi-row-actions .wifi-saved-delete:hover:not(:disabled){background:#e0eee2}
+#tunnel-form{margin-top:12px}
+#tunnel-state{font-weight:600}
+#tunnel-state[data-connected]{color:#146348}
+#tunnel-state+small{display:block;margin-top:3px}
+.tunnel-routes .file-list li{display:block}
+.tunnel-routes small{display:block;overflow-wrap:anywhere}
 header{position:relative;background:#12352a;color:#fff;padding:23px max(20px,calc((100vw - 630px)/2))}
 header p{margin-top:4px;color:#c8e1d6}
 main{max-width:670px;margin:auto;padding:20px}
@@ -170,11 +199,12 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #codex-image-preview img{position:absolute;inset-inline-start:50%;top:50%;max-width:100%;max-height:100%;transform:translate(-50%,-50%);transform-origin:center;user-select:none}
 .usb-actions:has(#usb-platform){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
 .usb-actions:has(#usb-platform)>label{min-width:0}
-.codex-sidebar{--thread-control-height:34px;padding:12px;align-self:start}
+.codex-sidebar{--thread-control-height:42.5px;padding:12px;align-self:start}
 .codex-sidebar label,.codex-sidebar .actions{margin:0}
 .codex-sidebar select{padding:3px 9px;height:var(--thread-control-height);font-size:16px}
+#codex-workspace{padding-block:0;line-height:1.3;align-items:center}
 .codex-sidebar #codex-workspace-actions{margin:6px 0 10px}
-#codex-more{font-size:13px;padding:3px 8px;min-height:28px;line-height:1.3}
+#codex-more{font-size:13px;padding:3px 8px;min-height:35px;line-height:1.3}
 .codex-thread-top{align-items:center;flex-wrap:wrap;gap:5px;border-top:1px solid #d8e6de;padding-top:8px}
 #codex-workspace-actions button,.codex-thread-top>button{box-sizing:border-box;font-size:16px;line-height:21px;height:var(--thread-control-height);padding:4px 9px;white-space:nowrap}
 #codex-add-project,#codex-delete-project{flex:0 0 50px}
@@ -203,22 +233,28 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   <a href="#codex">Codex</a><a href="#ssh">SSH</a><a href="#files">文件分享</a><a href="#network">网络</a>
 </nav>
 <div id="settings" data-panel="network" hidden>
-<section>
-  <h2>访问地址</h2>
-  <dl><dt>统一入口</dt><dd><a id="shared" href="http://codexlink.local/" data-admin>codexlink.local</a></dd>
-  <dt>本机固定地址</dt><dd><a id="fixed" data-admin></a></dd>
-  <dt>当前 Wi-Fi IP</dt><dd id="ip">—</dd></dl>
+<section id="network-summary" aria-label="网络信息">
+  <dl class="network-primary"><dt id="network-primary-label">局域网地址</dt><dd><a id="network-primary-link" href="https://codexlink.local/" data-admin>codexlink.local</a></dd></dl>
+  <dl class="network-details">
+    <div id="network-lan-detail" hidden><dt>局域网地址</dt><dd><a id="shared" href="https://codexlink.local/" data-admin>codexlink.local</a></dd></div>
+    <div><dt>Wi-Fi</dt><dd id="network-wifi">—</dd></div>
+    <div id="network-hotspot-detail" hidden><dt>热点</dt><dd id="network-hotspot-name">—</dd></div>
+    <div><dt id="network-ip-label">IPv4</dt><dd><a id="ip" data-admin>—</a></dd></div>
+    <div id="fixed-row" hidden><dt>本机固定地址</dt><dd><a id="fixed" data-admin></a></dd></div>
+  </dl>
+  <div class="network-clients" id="network-clients" hidden>
+    <h3 id="network-clients-title">已接入设备 0 台</h3>
+    <ul class="file-list" id="network-client-list" aria-labelledby="network-clients-title"></ul>
+  </div>
 </section>
 <section>
   <h2>连接 Wi-Fi</h2>
   <form id="join" data-admin>
-    <label>附近的 2.4 GHz Wi-Fi<select id="networks"><option value="">选择搜索结果，或在下方手动填写</option></select></label>
-    <div class="actions"><button type="button" id="scan">重新搜索</button><small><span id="scan-feedback">搜索期间，配置热点可能短暂断开。</span></small></div>
-    <label>Wi-Fi 名称<input id="ssid" required autocomplete="off"></label>
-    <label>Wi-Fi 密码<input id="wifi-pass" type="password" autocomplete="new-password" placeholder="开放网络可留空"></label>
-    <label class="inline"><input id="hidden" type="checkbox">隐藏网络</label>
-    <small>设备优先连接本次保存的 Wi-Fi，再尝试其他已保存网络。都无法连接时会恢复配置热点。</small>
-    <div class="actions"><button class="primary">保存并连接</button></div>
+    <div class="wifi-field-heading"><label for="ssid">网络名称</label><small id="scan-feedback" role="status"></small></div>
+    <input id="ssid" required autocomplete="off" placeholder="输入网络名称，支持隐藏网络">
+    <div class="wifi-results" id="networks" role="group" aria-label="附近的 Wi-Fi" hidden></div>
+    <label>网络密码<input id="wifi-pass" type="password" autocomplete="new-password" placeholder="开放网络可留空"></label>
+    <div class="actions"><button class="primary" type="submit">保存并连接</button><button type="button" id="scan">扫描附近网络</button></div>
   </form>
 </section>
 <section>
@@ -273,7 +309,10 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 </div>
 <dialog id="cl-sub-dialog" class="site-dialog cl-dialog" data-admin aria-labelledby="cl-dialog-title">
   <form id="cl-sub-form">
-    <h2 id="cl-dialog-title">添加订阅</h2>
+    <div class="cl-dialog-heading">
+      <h2 id="cl-dialog-title">添加订阅</h2>
+      <button id="cl-latency-test" type="button" hidden>测试节点</button>
+    </div>
     <div id="cl-url-box"><label for="cl-url">订阅网址</label><input id="cl-url" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096"></div>
     <div id="cl-routes-box" hidden><p class="cl-description">勾选要使用的节点，拖动右侧把手调整优先级。</p><div class="cl-count" id="cl-route-count"></div><div class="cl-routes" id="cl-routes"></div></div>
     <p class="cl-status" id="cl-modal-status" role="status"></p>
@@ -289,13 +328,19 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
     <ul id="proxy-domain-list" class="proxy-domains" aria-labelledby="proxy-domains-title"></ul>
     <p id="proxy-domain-status" role="status"></p>
   </section>
-  <section><h2>Cloudflare Tunnel</h2>
-    <p id="tunnel-state" role="status"></p>
-    <p><small>先在 Cloudflare 控制台创建隧道、配置域名与源站，然后在此填写 Tunnel Token 启动连接。</small></p>
+  <section aria-labelledby="tunnel-title">
+    <h2 id="tunnel-title">Cloudflare Tunnel</h2>
+    <p id="tunnel-state" role="status">正在读取隧道状态…</p>
+    <small>在 Cloudflare 控制台创建隧道并配置公网域名。管理页源站填写 <strong>https://localhost:443</strong>，同时配置本机证书的信任。</small>
     <form data-admin id="tunnel-form">
-      <label>Tunnel Token<input id="tunnel-token" type="password" autocomplete="new-password" maxlength="4096"></label>
-      <div class="actions"><button id="tunnel-start" class="primary" hidden>启动</button><button id="tunnel-stop" type="button" hidden>停止</button><button id="tunnel-forget" type="button">清除 Token</button></div>
+      <div class="wifi-field-heading"><label for="tunnel-token">隧道 Token</label></div>
+      <input id="tunnel-token" type="password" autocomplete="new-password" maxlength="4096" required>
+      <div class="actions"><button id="tunnel-save" type="submit" class="primary" disabled>保存 Token</button><button id="tunnel-forget" type="button" hidden>清除 Token</button><button id="tunnel-toggle" type="button" disabled>停止隧道</button></div>
     </form>
+    <div id="tunnel-routes" class="tunnel-routes" hidden>
+      <h3>Cloudflare 下发的路由</h3>
+      <ul class="file-list" id="tunnel-route-list"></ul>
+    </div>
   </section>
 </div>
 <div data-panel="ssh" hidden>
@@ -478,7 +523,9 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 'use strict';
 const $ = id => document.getElementById(id);
 const value = id => $(id).value;
-let loaded = false, networkList = '', savedList = '', discoveryList = '', current;
+let networkList = '', savedList = '', discoveryList = '', current;
+let scanning = false, wifiResultsOpen = true, shownHotspotClients = '';
+let tunnelStatus, tunnelBusy = false, shownTunnelRoutes = '', publicHostname = '';
 let chooser = false, activePanel = 'codex', folder = [], terminal, socket;
 let sshRetry, sshRetryDelay = 1000;
 let siteRole = '';
@@ -493,7 +540,7 @@ function setActionLink(link, url) {
     link.setAttribute('role','link');
   }
 }
-function siteDialog(title, message, initialValue) {
+function siteDialog(title, message, initialValue, inputType = 'text') {
   const dialog = $('site-dialog');
   if (dialog.open) return Promise.resolve(null);
   const input = $('site-dialog-input');
@@ -503,6 +550,8 @@ function siteDialog(title, message, initialValue) {
   text.textContent = message || '';
   text.hidden = !message;
   input.hidden = !wantsInput;
+  input.type = inputType;
+  input.setAttribute('aria-label', inputType === 'password' ? '新密码' : title);
   input.value = initialValue || '';
   dialog.returnValue = '';
   return new Promise(resolve => {
@@ -512,7 +561,9 @@ function siteDialog(title, message, initialValue) {
     };
     $('site-dialog-cancel').onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
-      resolve(dialog.returnValue === 'confirm' ? (wantsInput ? input.value : true) : null);
+      const result = dialog.returnValue === 'confirm' ? (wantsInput ? input.value : true) : null;
+      if (inputType === 'password') input.value = '';
+      resolve(result);
     }, {once:true});
     dialog.showModal();
     if (wantsInput) {input.focus();input.select();}
@@ -544,10 +595,7 @@ async function refresh() {
     current = s;
     $('hotspot-ssid').textContent = s.hotspotSSID;
     $('state').textContent = [s.message, s.mode === 'client' ? s.connectedSSID : ''].filter(Boolean).join(' · ');
-    $('ip').textContent = s.ip || '—';
-    setActionLink($('fixed'),'http://' + s.fixed + '/');
-    $('fixed').textContent = s.fixed;
-    if (!loaded) { $('ssid').value = s.ssid; $('hidden').checked = s.hidden; loaded = true; }
+    renderNetworkSummary(s);
     const isChooser = adminView() && !s.viaUSB && location.hostname.toLowerCase() === s.shared && s.mode === 'client' && s.peers.length > 1;
     if (chooser !== isChooser) {
       chooser = isChooser;
@@ -559,23 +607,15 @@ async function refresh() {
       $('devices').replaceChildren();
       for (const p of s.peers) {
         const link = document.createElement('a');
-        setActionLink(link,'http://' + p.Host + '/');
-        link.textContent = p.Host + ' · ' + p.IP;
+        setActionLink(link,'https://' + p.Host + '/');
+        link.textContent = p.Host;
         const row = document.createElement('li');
         row.append(link);
         $('devices').append(row);
       }
     }
     renderSavedWiFi(s.savedWiFi || [], s.connectedSSID, s.scanStatus);
-    const list = JSON.stringify(s.networks);
-    if (list !== networkList) {
-      networkList = list;
-      const selected = value('networks');
-      $('networks').replaceChildren(new Option('选择搜索结果，或在下方手动填写',''));
-      const descriptions = s.networks.map(n => n.SSID + ' · ' + n.Signal + '% · ' + (n.Security || '开放'));
-      for (const [i, n] of s.networks.entries()) $('networks').add(new Option(descriptions[i],n.SSID));
-      if (s.networks.some(n => n.SSID === selected)) $('networks').value = selected;
-    }
+    renderWiFiScan(s);
   } catch { $('state').textContent = '暂时无法连接设备，正在重试…'; }
 }
 function action(id, event, job) {
@@ -587,20 +627,53 @@ function action(id, event, job) {
     finally { if (button) button.disabled=false; }
   });
 }
-$('networks').onchange=()=>{if(value('networks')){$('ssid').value=value('networks');$('hidden').checked=false;}};
+function renderWiFiScan(status) {
+  const networks = status?.networks || [];
+  const scanStatus = status?.scanStatus;
+  const busy = scanning || scanStatus === 'scanning';
+  $('scan').disabled = busy;
+  const seen = networks.length ? '扫描到 ' + networks.length + ' 个网络' : '未扫描到附近网络';
+  $('scan-feedback').textContent = busy ? '扫描中…' : scanStatus === 'done' ? seen :
+    scanStatus === 'partial' ? (networks.length ? seen + '（部分结果）' : '扫描未完成，请重试') : '';
+  const results = $('networks');
+  const signature = JSON.stringify(networks.map(network => network.SSID));
+  if (signature !== networkList) {
+    networkList = signature;
+    results.replaceChildren(...networks.map(network => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.textContent = network.SSID;
+      item.onclick = () => {
+        $('ssid').value = network.SSID;
+        wifiResultsOpen = false;
+        results.hidden = true;
+        $('wifi-pass').focus();
+      };
+      return item;
+    }));
+  }
+  results.hidden = busy || !wifiResultsOpen || !scanStatus || !networks.length;
+}
 $('scan').onclick = async () => {
-  $('scan').disabled = true;
+  if ($('scan').disabled) return;
+  scanning = true;
+  wifiResultsOpen = true;
+  renderWiFiScan(current);
   try {
-    await api('scan',{});
+    await api('scan', {});
     await refresh();
   } catch (err) { notice(err.message,true); }
-  finally { $('scan').disabled = current?.scanStatus === 'scanning'; }
+  finally {
+    scanning = false;
+    renderWiFiScan(current);
+  }
 };
 action('join','submit',async()=>{
-  const same = current && current.ssid === value('ssid');
-  await api('wifi',{SSID:value('ssid'),WiFiPassword:value('wifi-pass'),Hidden:$('hidden').checked,Address:same?current.address:'',Gateway:same?current.gateway:'',DNS:same?current.dns:''});
+  const name = value('ssid'), same = current?.ssid === name;
+  const visible = current?.networks?.some(network => network.SSID === name);
+  await api('wifi',{SSID:name,WiFiPassword:value('wifi-pass'),Hidden:!visible,Address:same?current.address:'',Gateway:same?current.gateway:'',DNS:same?current.dns:''});
   $('wifi-pass').value='';
-  notice('设备正在连接。切到目标 Wi-Fi 后，打开 ' +(current?.fixed || 'codexlink.local')+'。如果都无法连接，请重新连接热点 ' + (current?.hotspotSSID || 'codexlink') + '。');
+  notice('设备正在连接。切到目标 Wi-Fi 后，打开 ' +(current?.peers?.length > 1 ? current.fixed : 'codexlink.local')+'。如果都无法连接，请重新连接热点 ' + (current?.hotspotSSID || 'codexlink') + '。');
 });
 const clearSavedWiFi = $('saved-wifi-clear');
 let clearingSavedWiFi = false;
@@ -636,6 +709,7 @@ function renderSavedWiFi(saved, connected, scanStatus) {
     remove.setAttribute('data-admin','');
     remove.type = 'button';
     remove.textContent = '删除';
+    remove.classList.add('wifi-saved-delete');
     remove.setAttribute('aria-label', '删除 ' + network.SSID);
     remove.onclick = async () => {
       const warning = network.SSID === connected ? '？这会断开当前 Wi-Fi。' : '？';
@@ -649,7 +723,23 @@ function renderSavedWiFi(saved, connected, scanStatus) {
       finally { remove.disabled = false; }
     };
     const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;gap:6px;flex:none';
+    actions.className = 'wifi-row-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.setAttribute('data-admin','');
+    edit.textContent = '修改密码';
+    edit.setAttribute('aria-label', '修改 ' + network.SSID + ' 的密码');
+    edit.onclick = async () => {
+      if (!adminView()) return;
+      const password = await siteDialog('修改 Wi-Fi 密码', network.SSID + ' · 开放网络可留空', '', 'password');
+      if (password === null) return;
+      edit.disabled = true;
+      try {
+        await api('wifi/password',{SSID:network.SSID,WiFiPassword:password});
+        notice('已保存 ' + network.SSID + ' 的新密码，下次连接时生效。');
+      } catch (err) { notice(err.message, true); }
+      finally { edit.disabled = false; }
+    };
     if (network.SSID !== connected) {
       const connect = document.createElement('button');
       connect.type = 'button';
@@ -667,7 +757,7 @@ function renderSavedWiFi(saved, connected, scanStatus) {
       };
       actions.append(connect);
     }
-    actions.append(remove);
+    actions.append(edit, remove);
     row.append(actions);
     return row;
   });
@@ -676,8 +766,6 @@ function renderSavedWiFi(saved, connected, scanStatus) {
   while (footer.parentElement.firstElementChild !== footer)
     footer.parentElement.firstElementChild.remove();
   footer.before(...rows);
-  $('scan').disabled = scanStatus === 'scanning';
-  if (scanStatus) $('scan-feedback').textContent = ({scanning:'正在搜索 Wi-Fi…',done:'搜索完成。',partial:'Wi-Fi 搜索未完全完成。'})[scanStatus] || '';
 }
 action('hotspot','submit',async()=>{
   await api('hotspot',{Password:value('ap-pass')});$('ap-pass').value='';notice('热点密码已修改，请使用新密码重新连接。');
@@ -885,25 +973,116 @@ function showDAV(enabled) {
   $('dav-link').hidden=!enabled;
   $('dav-off').hidden=enabled;
 }
+function renderNetworkSummary(status) {
+  const hotspot = status.mode === 'hotspot';
+  const lanHost = status.shared || 'codexlink.local';
+  const headline = publicHostname || lanHost;
+  $('network-primary-label').textContent = publicHostname ? '公网地址' : '局域网地址';
+  $('network-primary-link').textContent = headline;
+  setActionLink($('network-primary-link'), 'https://' + headline + '/');
+  $('shared').textContent = lanHost;
+  setActionLink($('shared'), 'https://' + lanHost + '/');
+  $('network-lan-detail').hidden = !publicHostname;
+  $('network-wifi').textContent = status.mode === 'client' ? status.connectedSSID || '已连接' : '未连接';
+  $('network-hotspot-detail').hidden = !hotspot;
+  $('network-hotspot-name').textContent = status.hotspotSSID;
+  const address = hotspot ? status.hotspotGateway : status.ip;
+  $('network-ip-label').textContent = hotspot ? '网关' : 'IPv4';
+  const ip = $('ip');
+  ip.textContent = address || '—';
+  if (address) setActionLink(ip, 'http://' + address + '/');
+  else { ip.removeAttribute('href'); ip.removeAttribute('data-admin'); }
+  const multiple = !status.viaUSB && status.mode === 'client' && status.peers.length > 1;
+  $('fixed-row').hidden = !multiple;
+  $('fixed').textContent = multiple ? status.fixed : '';
+  if (multiple) setActionLink($('fixed'), 'https://' + status.fixed + '/');
+  else $('fixed').removeAttribute('href');
+  $('network-clients').hidden = !hotspot;
+  const clients = hotspot ? status.hotspotClients || [] : [];
+  const signature = JSON.stringify(clients);
+  if (signature !== shownHotspotClients) {
+    shownHotspotClients = signature;
+    $('network-clients-title').textContent = '已接入设备 ' + clients.length + ' 台';
+    $('network-client-list').replaceChildren(...clients.map(client => {
+      const row = document.createElement('li');
+      const name = document.createElement('strong');
+      name.textContent = client.name || '未知设备';
+      const address = document.createElement('small');
+      address.className = 'network-client-address';
+      for (const value of [client.ip, client.mac]) {
+        const line = document.createElement('span');
+        line.textContent = value;
+        address.append(line);
+      }
+      row.append(name,address);
+      return row;
+    }));
+  }
+}
+function renderTunnel() {
+  const status = tunnelStatus;
+  const saved = Boolean(status?.tokenSaved);
+  const running = ['activating','connecting','connected'].includes(status?.tunnel);
+  const ready = status?.tunnel === 'connected';
+  $('tunnel-state').textContent = ({
+    unavailable:'cloudflared 未安装',stopped:'已停用',connecting:'正在连接',
+    connected:'运行中',failed:'连接失败',activating:'正在启动'
+  })[status?.tunnel] || '正在读取隧道状态…';
+  $('tunnel-state').toggleAttribute('data-connected', ready);
+  $('tunnel-token').placeholder = saved ? '已保存 Token，填写新 Token 可更改' : '';
+  $('tunnel-save').textContent = saved ? '更改 Token' : '保存 Token';
+  $('tunnel-save').disabled = !status || tunnelBusy;
+  $('tunnel-toggle').textContent = !saved || running ? '停止隧道' : '开启隧道';
+  $('tunnel-toggle').disabled = !saved || tunnelBusy || status?.tunnel === 'unavailable';
+  $('tunnel-forget').hidden = !saved;
+  $('tunnel-forget').disabled = tunnelBusy;
+  const routes = status?.tunnelRoutes || [];
+  const signature = JSON.stringify(routes);
+  if (signature !== shownTunnelRoutes) {
+    shownTunnelRoutes = signature;
+    $('tunnel-routes').hidden = !routes.length;
+    $('tunnel-route-list').replaceChildren(...routes.map(route => {
+      const row = document.createElement('li');
+      const host = document.createElement('strong');
+      host.textContent = route.hostname + (route.path || '');
+      const origin = document.createElement('small');
+      origin.textContent = route.service;
+      row.append(host,origin);
+      return row;
+    }));
+  }
+  publicHostname = routes.find(route => route.management)?.hostname || '';
+  if (current) renderNetworkSummary(current);
+}
 async function services() {
-  const status=await api('services');
+  const status = await api('services');
   showDAV(status.webdav);
-  $('tunnel-state').textContent=({unavailable:'cloudflared 未安装',stopped:'已停止',connecting:'正在连接',connected:'已连接 Cloudflare',failed:'连接失败',activating:'正在启动'})[status.tunnel] || status.tunnel;
-  $('tunnel-token').placeholder=status.tokenSaved?'留空可使用已保存的 Token':'粘贴 Tunnel Token';
-  $('tunnel-start').hidden=!['stopped','failed'].includes(status.tunnel);
-  $('tunnel-stop').hidden=!['activating','connecting','connected'].includes(status.tunnel);
-  $('tunnel-forget').disabled=!status.tokenSaved;
+  tunnelStatus = status;
+  renderTunnel();
 }
-async function tunnel(action, token='') {
-  await api('services/tunnel',{Action:action,Token:token});
-  $('tunnel-token').value='';
-  await services();
+async function applyTunnel(action, token = '') {
+  if (tunnelBusy) return;
+  tunnelBusy = true;
+  renderTunnel();
+  try {
+    await api('services/tunnel', {Action:action,Token:token});
+    if (action === 'save' || action === 'forget') $('tunnel-token').value = '';
+    await services();
+  } catch (err) { notice(err.message, true); }
+  finally { tunnelBusy = false; renderTunnel(); }
 }
-action('tunnel-form','submit',()=>{
-  if(!$('tunnel-start').hidden) return tunnel('start',value('tunnel-token'));
-});
-action('tunnel-stop','click',()=>tunnel('stop'));
-action('tunnel-forget','click',async()=>{if(await window.siteConfirm('清除 Token','停止隧道并清除已保存的 Token？'))await tunnel('forget');});
+$('tunnel-form').onsubmit = event => {
+  event.preventDefault();
+  const token = value('tunnel-token').trim();
+  if (token && !$('tunnel-save').disabled) applyTunnel('save', token);
+};
+$('tunnel-toggle').onclick = () => {
+  if (!$('tunnel-toggle').disabled)
+    applyTunnel(['activating','connecting','connected'].includes(tunnelStatus.tunnel) ? 'stop' : 'start');
+};
+$('tunnel-forget').onclick = async () => {
+  if (await window.siteConfirm('清除 Token','停止隧道并清除已保存的 Token？')) await applyTunnel('forget');
+};
 function renderUSBHelp() {
   const os = usbStatus?.systems.find(entry=>entry.id === value('usb-platform'));
   const linux = os?.id === 'linux', win7 = os?.id === 'windows7';
