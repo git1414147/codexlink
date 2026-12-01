@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+
+ROOT = "/run/codexlink-control"
+args = sys.argv[1:]
+if not args or args[0] in ("-h","--help"):
+    sys.exit("codexlink-computer ssh [command...] | screen FILE.jpg | click X Y | key KEY | text TEXT | status")
+cmd = args.pop(0)
+stamp = Path(ROOT) / "media-ejected-at"
+if cmd == "start" and os.geteuid()==0:
+    try:
+        delay = float(stamp.read_text()) + 5 - time.monotonic()
+        if delay>0: time.sleep(min(delay,5))
+    except (OSError,ValueError): pass
+if cmd not in ("ssh","shell","exec","pipe","start","confirm","cancel","status","screen","click","key","text"):
+    args.insert(0,cmd)
+    cmd="ssh"
+if cmd in ("ssh","shell","exec"):
+    if os.geteuid()==0:
+        os.execv("/usr/bin/sudo",["sudo","-u","codex","--","/usr/local/bin/codexlink-computer","ssh"]+args)
+    os.execvp("ssh",["ssh","-F","/dev/null","-o","ProxyCommand=/usr/local/bin/codexlink-computer pipe",
+                     "-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile="+ROOT+"/known_hosts",
+                     "-o","BatchMode=yes","-o","IdentitiesOnly=yes","-T","-i",ROOT+"/identity","usb@codexlink-pc"]+args)
+sock = socket.socket(socket.AF_UNIX)
+try:
+    sock.connect(ROOT+"/control.sock")
+    desktop = cmd in ("screen","click","key","text")
+    if cmd=="screen" and len(args)!=1:
+        sys.exit("codexlink-computer screen FILE.jpg")
+    req={"action":"desktop" if desktop else cmd,"value":("screen" if cmd=="screen" else " ".join([cmd]+args)) if desktop else " ".join(args)}
+    sock.sendall(json.dumps(req).encode()+b"\n")
+    reader = sock.makefile("rb",buffering=0)
+    answer=json.loads(reader.readline(8192))
+    if not answer["ok"]:
+        sys.exit(answer["message"])
+    if cmd=="cancel" and os.geteuid()==0:
+        stamp.write_text(str(time.monotonic()))
+    if cmd=="pipe":
+        def upload():
+            try:
+                while True:
+                    chunk=os.read(0,16384)
+                    if not chunk: break
+                    sock.sendall(chunk)
+                sock.shutdown(socket.SHUT_WR)
+            except OSError: pass
+        threading.Thread(target=upload,daemon=True).start()
+        while True:
+            chunk=sock.recv(16384)
+            if not chunk: break
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+    elif cmd=="screen":
+        Path(args[0]).write_bytes(reader.read())
+    elif answer["message"]:
+        print(answer["message"])
+except (OSError,ValueError) as e:
+    sys.exit(str(e))
+

@@ -1,0 +1,15 @@
+<div role="group" class="cl-sub" id="cl-sub" data-admin aria-labelledby="cl-sub-title">
+  <h2 id="cl-sub-title">订阅</h2>
+  <div class="cl-sub-summary" id="cl-sub-summary">正在读取订阅…</div>
+  <div class="cl-sub-actions"><button type="button" id="cl-sub-edit" disabled>添加订阅</button><button type="button" id="cl-sub-refresh" disabled>刷新订阅</button><button type="button" id="cl-sub-pick" disabled>路线选择</button></div>
+  <p id="cl-sub-status" class="cl-status" role="status"></p>
+</div>
+<dialog id="cl-sub-dialog" class="site-dialog cl-dialog" data-admin aria-labelledby="cl-dialog-title">
+  <form id="cl-sub-form">
+    <h2 id="cl-dialog-title">添加订阅</h2>
+    <div id="cl-url-box"><label for="cl-url">订阅网址</label><input id="cl-url" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096"></div>
+    <div id="cl-routes-box" hidden><p class="cl-description">勾选要使用的节点，拖动右侧把手调整优先级。</p><div class="cl-count" id="cl-route-count"></div><div class="cl-routes" id="cl-routes"></div></div>
+    <p class="cl-status" id="cl-modal-status" role="status"></p>
+    <div class="cl-dialog-actions"><button type="button" id="cl-close">取消</button><button class="primary" id="cl-save" type="submit">保存</button></div>
+  </form>
+</dialog>

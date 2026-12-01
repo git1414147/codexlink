@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodexLink · 首次设置</title>
+<link rel="stylesheet" href="/assets/theme.css">
+<main class="account-card"><h1>创建 CodexLink 账号</h1>
+<p>此账号用于管理面板和 Debian 终端，拥有 sudo 权限。</p>
+<form id="setup">
+<label>用户名<input id="user" autocomplete="username" autocapitalize="none" maxlength="31" required></label>
+<label>密码<input id="pass" type="password" autocomplete="new-password" minlength="6" maxlength="128" pattern="[A-Za-z0-9]{6,128}" title="6–128 位英文字母或数字" required></label>
+<label>确认密码<input id="confirm" type="password" autocomplete="new-password" required></label>
+<div class="actions"><button class="primary">创建账号并进入</button></div>
+</form><p class="form-message" id="message" role="status"></p></main>
+<script>
+const get=id=>document.getElementById(id);
+get('setup').onsubmit=async event=>{
+ event.preventDefault();
+ const message=get('message'), button=event.submitter;
+ const password=get('pass').value;
+ if(password!==get('confirm').value){message.textContent='两次输入的密码不一致';return;}
+ button.disabled=true;message.textContent='';
+ try{
+  const r=await fetch('/api/setup',{method:'POST',headers:{'X-OpenStick-Request':'1','Content-Type':'application/json'},body:JSON.stringify({User:get('user').value,Password:password})});
+  if(!r.ok){const error=await r.json();throw new Error(error.error);}
+  location.replace('/');
+ }catch(e){message.textContent=e.message;button.disabled=false;}
+};
+</script></html>

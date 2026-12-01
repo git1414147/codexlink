@@ -1,0 +1,1192 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodexLink · 设备管理</title>
+<link rel="stylesheet" href="/terminal-assets/xterm.css">
+<link rel="stylesheet" href="/assets/theme.css">
+<style>
+a[data-admin]:not([href]){text-decoration:underline;cursor:pointer}
+header{position:relative;background:#12352a;color:#fff;padding:23px max(20px,calc((100vw - 630px)/2))}
+header p{margin-top:4px;color:#c8e1d6}
+main{max-width:670px;margin:auto;padding:20px}
+section{background:#fff;border:1px solid #d8e6de;border-radius:13px;padding:18px;margin-bottom:12px}
+a{color:#126348;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:0}
+dd{margin:0}#notice{color:#466459;margin:0 0 8px}
+#notice.error{color:#9a2a20}
+ul{margin:0;padding-left:20px}li{margin-bottom:5px}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+nav a{padding:6px 10px;border-radius:7px;text-decoration:none}
+nav a[aria-current=page]{background:#146348;color:#fff}
+.terminal{background:#000;padding:8px;border-radius:8px;margin-top:12px;overflow:hidden;min-height:260px}
+.terminal .xterm{height:100%}
+body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
+.ssh-active main{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;max-width:none}
+.ssh-active [data-panel=ssh]{display:flex;flex:1;min-height:0}
+.ssh-active [data-panel=ssh] section{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;margin-bottom:0}
+.ssh-active .terminal{flex:1;min-height:0}
+.file-list{list-style:none;padding:0;margin-top:12px}
+.file-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #e0eae4;padding:8px 0}
+.file-list a,.file-list span{overflow-wrap:anywhere;min-width:0}
+.codex-active main{max-width:1060px}
+.codex-active #notice,.ssh-active #notice{display:none}
+.codex-layout{display:grid;grid-template-columns:minmax(205px,1fr) minmax(0,3fr);gap:12px}
+.codex-sidebar,.codex-chat{min-width:0;margin-bottom:0}
+.codex-sidebar label,.codex-sidebar .actions{margin-bottom:9px}
+#codex-workspace-actions{flex-wrap:nowrap;gap:6px}
+#computer-open{margin-left:auto;inline-size:6.5em;min-inline-size:6.5em;white-space:nowrap;padding-inline:3px}
+#computer-actions{gap:12px;margin-block-start:16px}
+#computer-form[hidden] ~ #computer-actions #computer-start{display:none}
+#saved-wifi small{display:block}
+#saved-wifi-footer small{min-width:0;overflow-wrap:anywhere}
+#saved-wifi-clear{flex:none;max-inline-size:60%}
+.usb-actions{margin-bottom:8px}
+.usb-help-link{color:#126348;padding:4px;text-decoration:underline;border:0;background:transparent}
+#usb-details{margin-top:8px}
+#usb-clients{margin-top:6px}
+#usb-help-message.error{color:#9a2a20}
+.usb-help-footer{margin-top:14px;padding-top:12px;border-top:1px solid #d8e6de}
+.codex-threads{display:grid;gap:5px;max-height:52vh;overflow:auto;margin:10px 0}
+.codex-thread{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;min-width:0;border:1px solid #adc5b8;border-radius:9px;background:#fff;overflow:hidden}
+.codex-thread:has(.codex-thread-title[aria-pressed=true]){border-color:#679e88;background:#d7ece0}
+.codex-thread>button{min-height:34px;border:0;border-radius:0;background:transparent}
+.codex-thread>button+button{border-inline-start:1px solid #cadbd1}
+.codex-thread:has(.codex-thread-title[aria-pressed=true])>button+button{border-inline-start-color:#557765}
+.codex-thread>button:hover:not(:disabled){background:#edf5f0}
+.codex-thread>button:focus-visible{outline-offset:-2px}
+.codex-thread-title{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline:7px}
+.codex-thread:has(.codex-thread-title[aria-pressed=true])>button:hover:not(:disabled){background:#c6e3d4}
+.codex-thread-action{box-sizing:border-box;font-size:.8rem;inline-size:3em;inline-size:3ic;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.codex-thread-action[data-action=bind]{inline-size:4.8em;inline-size:4.8ic}
+.codex-thread-top{display:flex;justify-content:space-between;gap:8px}
+#codex-old-messages{display:block;margin:2px auto 8px}
+#codex-old-messages[hidden]{display:none}
+.qq-bots{display:grid;gap:8px;margin:0 0 12px}
+.qq-bot-entry{padding:8px;border:1px solid #d8e6de;border-radius:8px;overflow-wrap:anywhere}
+.qq-bot-entry .actions{margin-top:6px}
+.qq-dialog{width:min(480px,calc(100vw - 24px));max-height:80vh;overflow:auto}
+.qq-bot-form{gap:12px;padding:12px;border:1px solid #d8e6de;border-radius:8px;background:#f7faf8}
+.qq-bot-form .actions{margin-top:2px}
+.qq-bot-footer{margin-top:14px}
+#qq-bots-feedback:not(:empty){margin-top:10px}
+.codex-composer-info .error{color:#9a2a20}
+.proxy-domains{display:grid;gap:6px;padding:0;list-style:none}
+.proxy-domains li{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.proxy-domains li span{overflow-wrap:anywhere}
+#proxy-domains-title{margin-top:16px}
+.proxy-domain-form{display:flex;gap:8px;align-items:flex-end}
+.proxy-domain-form input{flex:1;min-width:0}
+.proxy-domain-form button{flex:none}
+.codex-transcript{min-height:220px;height:48vh;overflow:auto;border-top:1px solid #d8e6de;border-bottom:1px solid #d8e6de;margin:10px 0;padding:7px 0}
+.codex-item{padding:8px 10px;margin:6px 0;background:#f0f6f2;border-radius:8px;font-size:.95rem}
+.codex-item.userMessage{background:#dbece3}
+.codex-item strong{color:#285445;font-size:.84rem}
+.codex-item-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.codex-activity{padding:0;background:#f7faf8;border:1px solid #e0ece4}
+.codex-activity>summary{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 9px;cursor:pointer;white-space:nowrap;font-size:.84rem}
+.codex-activity>summary::-webkit-details-marker{display:none}
+.codex-activity>summary::before{content:'';width:6px;height:6px;flex:none;border:solid #426c5b;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.codex-activity[open]>summary::before{transform:rotate(45deg)}
+.codex-activity>summary:focus-visible{outline:2px solid #679e88;outline-offset:-2px;border-radius:7px}
+.codex-activity>summary small{flex:none;color:#436258}
+.codex-activity-preview{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;color:#436258}
+.codex-activity:not([open])>.codex-item-text{display:none}
+.codex-activity>.codex-item-text{padding:8px 10px;border-top:1px solid #e0ece4;font-family:ui-monospace,monospace;font-size:.83rem}
+.codex-toolbar{display:grid;grid-template-columns:minmax(140px,1fr) minmax(75px,.6fr);gap:8px}
+.codex-chat textarea{min-height:90px}
+#codex-message{resize:none}
+#codex-attach{width:36px;height:36px;padding:0;font-size:1.45rem;line-height:1}
+.codex-draft-files{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.codex-draft-files[hidden]{display:none}
+.codex-draft-files li{display:flex;align-items:center;gap:6px;max-width:100%;margin:0;padding:4px 6px 4px 9px;border:1px solid #d8e6de;border-radius:8px;background:#f0f6f2;font-size:.86rem}
+.codex-draft-files span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.codex-draft-files button{flex:none;padding:0 6px}
+.codex-item-file{display:block;width:fit-content;max-width:100%;margin-top:6px;padding:4px 9px;border:1px solid #a9c4b3;border-radius:8px;background:#f7faf8;overflow-wrap:anywhere}
+.codex-composer-actions{flex-wrap:nowrap}
+.codex-composer-actions button{flex:none}
+.codex-composer-info{display:grid;grid-template-rows:repeat(2,minmax(0,1fr));align-items:center;align-self:stretch;justify-items:end;min-width:0;flex:1;text-align:right;line-height:1.15;font-variant-numeric:tabular-nums}
+.codex-composer-info small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#codex-title{overflow-wrap:anywhere}
+.codex-question-record{border:1px solid #d8e6de}
+.codex-question-record small{margin-left:8px}
+.codex-question-record button{margin-top:4px;font-size:.83rem;padding:3px 7px}
+.codex-question h2{margin-bottom:1px}
+.codex-question p{margin:0 0 9px;color:#436258}
+.codex-question fieldset{min-width:0;border:0;padding:0;margin:6px 0 14px}
+.codex-question legend{display:block;font-weight:650;margin-bottom:8px}
+.codex-question .answer-option{display:flex;align-items:start;gap:9px;padding:9px;border:1px solid #d8e6de;border-radius:8px;margin:5px 0;cursor:pointer}
+.codex-question .answer-option:has(input:checked){background:#e5f3eb;border-color:#5b9a84}
+.codex-question .answer-option input{width:auto;margin:5px 0 0}
+.codex-question .answer-option small{display:block;font-weight:400}
+.codex-question textarea{min-height:70px}
+@media(max-width:660px){.codex-layout{grid-template-columns:1fr}.codex-threads{max-height:180px}.codex-transcript{height:45vh}}
+.qq-settings{width:min(480px,calc(100vw - 24px))}
+.qq-settings-heading{display:flex;align-items:center;gap:11px;margin-bottom:14px}
+.qq-settings-heading>div{min-width:0}
+.qq-settings-heading h2{margin:0;overflow-wrap:anywhere}
+.qq-settings-badge{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:10px;background:#dcefe5;color:#155238;font-weight:700}
+.qq-settings-selects{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px}
+.qq-settings fieldset{border:0;margin:0;padding:0;min-width:0}
+.qq-settings legend{font-weight:600;margin-bottom:6px}
+.qq-permission-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.qq-permission-options label{position:relative;display:grid;place-items:center;min-height:38px;padding:5px 2px;border:1px solid #d8e6de;border-radius:8px;cursor:pointer;color:#174733;font-size:.88rem;white-space:nowrap}
+.qq-permission-options input{position:absolute;inline-size:1px;block-size:1px;margin:0;clip-path:inset(50%)}
+.qq-permission-options label:has(input:checked){border-color:#146348;background:#146348;color:#fff}
+.qq-permission-options label:has(input:focus-visible){outline:2px solid #72a58f;outline-offset:2px}
+.qq-settings-footer{padding-top:10px;border-top:1px solid #d8e6de}
+.qq-settings-footer .qq-unbind{margin-right:auto;color:#922f26}
+#qq-settings-feedback{color:#922f26;font-size:.87rem}
+#qq-settings-feedback:empty{display:none}
+@media(max-width:360px){.qq-settings-selects{grid-template-columns:1fr}}
+.codex-image-thumb{display:block;max-width:100%;margin:8px 0 0;padding:0;border:0;border-radius:8px;background:none;text-align:left;overflow:hidden;cursor:zoom-in}
+.codex-image-thumb img{display:block;max-width:100%;height:auto}
+#codex-image-preview{position:fixed;inset:0;margin:0;width:100%;height:100vh;height:100dvh;max-width:none;max-height:none;padding:0;border:0;background:transparent;overflow:hidden;touch-action:none;user-select:none;cursor:zoom-out}
+#codex-image-preview:not([open]){display:none}
+#codex-image-preview::backdrop{background:#101b16a6}
+#codex-image-preview img{position:absolute;inset-inline-start:50%;top:50%;max-width:100%;max-height:100%;transform:translate(-50%,-50%);transform-origin:center;user-select:none}
+</style>
+<link rel="stylesheet" href="/assets/onboard.css">
+<header>
+  <h1>CodexLink</h1>
+  <p id="state">正在读取网络状态…</p>
+</header>
+<main>
+<p id="notice" role="status"></p>
+<section id="chooser" hidden><h2>选择设备</h2><ul id="devices"></ul></section>
+<nav id="navigation" aria-label="设备管理">
+  <a href="#codex">Codex</a><a href="#ssh">SSH</a><a href="#files">文件分享</a><a href="#network">网络</a>
+</nav>
+<div id="settings" data-panel="network" hidden>
+<section>
+  <h2>访问地址</h2>
+  <dl><dt>统一入口</dt><dd><a id="shared" href="http://codexlink.local/" data-admin>codexlink.local</a></dd>
+  <dt>本机固定地址</dt><dd><a id="fixed" data-admin></a></dd>
+  <dt>当前 Wi-Fi IP</dt><dd id="ip">—</dd></dl>
+</section>
+<section>
+  <h2>连接 Wi-Fi</h2>
+  <form id="join" data-admin>
+    <label>附近的 2.4 GHz Wi-Fi<select id="networks"><option value="">选择搜索结果，或在下方手动填写</option></select></label>
+    <div class="actions"><button type="button" id="scan">重新搜索</button><small><span id="scan-feedback">搜索期间，配置热点可能短暂断开。</span></small></div>
+    <label>Wi-Fi 名称<input id="ssid" required autocomplete="off"></label>
+    <label>Wi-Fi 密码<input id="wifi-pass" type="password" autocomplete="new-password" placeholder="开放网络可留空"></label>
+    <label class="inline"><input id="hidden" type="checkbox">隐藏网络</label>
+    <small>设备优先连接本次保存的 Wi-Fi，再尝试其他已保存网络。都无法连接时会恢复配置热点。</small>
+    <div class="actions"><button class="primary">保存并连接</button></div>
+  </form>
+</section>
+<section>
+  <h2>已保存 Wi-Fi</h2>
+  <ul class="file-list" id="saved-wifi">
+    <li id="saved-wifi-footer">
+      <small>也可以在 2 秒内连续短按 codexlink 的实体键三次，清除已保存的 Wi-Fi 并返回热点。</small>
+      <button id="saved-wifi-clear" type="button" data-admin disabled>删除所有已保存 Wi-Fi</button>
+    </li>
+  </ul>
+</section>
+<section>
+  <h2>备用热点</h2>
+  <p><small><span id="hotspot-ssid">codexlink</span> · 配网入口 <a href="http://192.168.73.1/" data-admin>192.168.73.1</a></small></p>
+  <form data-admin id="hotspot"><label>新热点密码<input id="ap-pass" type="password" autocomplete="new-password" minlength="8" required></label><div><button>修改热点密码</button></div></form>
+</section>
+  <section>
+    <h2>USB 局域网</h2>
+    <div class="actions usb-actions" data-admin>
+      <label>电脑系统 <select id="usb-platform" aria-label="电脑系统"></select></label>
+      <label id="usb-plan-label" hidden>连接方案
+        <select id="usb-linux-plan" aria-label="Linux 连接方案">
+          <option value="ecm" selected>方案一（默认）</option>
+          <option value="ncm">方案二</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions usb-actions">
+      <button id="usb-toggle" class="primary" type="button" data-admin disabled>打开 USB 网卡</button>
+      <button id="usb-help" class="usb-help-link" type="button">无法连接？</button>
+    </div>
+    <p id="usb-state" role="status">正在读取 USB 状态…</p>
+    <div id="usb-details" hidden>
+      <dl><dt>管理地址</dt><dd><a id="usb-gateway" data-admin></a></dd></dl>
+      <p><small>已连接设备</small></p>
+      <ul id="usb-clients"></ul>
+    </div>
+  </section>
+  <section><h2>Mihomo 代理状态</h2>
+    <dl><dt>本机代理</dt><dd id="proxy-endpoint">—</dd>
+      <dt>代理状态</dt><dd id="proxy-node-status" role="status">等待检测</dd>
+      <dt>转发策略</dt><dd id="proxy-mode">—</dd>
+      <dt>默认网关</dt><dd id="proxy-gateway">—</dd>
+      <dt>网关代理</dt><dd id="proxy-health">—</dd>
+      <dt>上次检测</dt><dd id="proxy-checked">—</dd></dl>
+<div role="group" class="cl-sub" id="cl-sub" data-admin aria-labelledby="cl-sub-title">
+  <h2 id="cl-sub-title">订阅</h2>
+  <div class="cl-sub-summary" id="cl-sub-summary">正在读取订阅…</div>
+  <div class="cl-sub-actions"><button type="button" id="cl-sub-edit" disabled>添加订阅</button><button type="button" id="cl-sub-refresh" disabled>刷新订阅</button><button type="button" id="cl-sub-pick" disabled>路线选择</button></div>
+  <p id="cl-sub-status" class="cl-status" role="status"></p>
+</div>
+<dialog id="cl-sub-dialog" class="site-dialog cl-dialog" data-admin aria-labelledby="cl-dialog-title">
+  <form id="cl-sub-form">
+    <h2 id="cl-dialog-title">添加订阅</h2>
+    <div id="cl-url-box"><label for="cl-url">订阅网址</label><input id="cl-url" type="url" placeholder="https://…" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096"></div>
+    <div id="cl-routes-box" hidden><p class="cl-description">勾选要使用的节点，拖动右侧把手调整优先级。</p><div class="cl-count" id="cl-route-count"></div><div class="cl-routes" id="cl-routes"></div></div>
+    <p class="cl-status" id="cl-modal-status" role="status"></p>
+    <div class="cl-dialog-actions"><button type="button" id="cl-close">取消</button><button class="primary" id="cl-save" type="submit">保存</button></div>
+  </form>
+</dialog>
+
+    <h2 id="proxy-domains-title">自定义代理域名</h2>
+    <form data-admin id="proxy-domain-form" class="proxy-domain-form">
+      <input id="proxy-domain" aria-labelledby="proxy-domains-title" placeholder="example.com 或 *.example.com" maxlength="253" required spellcheck="false" autocapitalize="none">
+      <button class="primary" type="submit">添加</button>
+    </form>
+    <ul id="proxy-domain-list" class="proxy-domains" aria-labelledby="proxy-domains-title"></ul>
+    <p id="proxy-domain-status" role="status"></p>
+  </section>
+  <section><h2>Cloudflare Tunnel</h2>
+    <p id="tunnel-state" role="status"></p>
+    <p><small>先在 Cloudflare 控制台创建隧道、配置域名与源站，然后在此填写 Tunnel Token 启动连接。</small></p>
+    <form data-admin id="tunnel-form">
+      <label>Tunnel Token<input id="tunnel-token" type="password" autocomplete="new-password" maxlength="4096"></label>
+      <div class="actions"><button id="tunnel-start" class="primary" hidden>启动</button><button id="tunnel-stop" type="button" hidden>停止</button><button id="tunnel-forget" type="button">清除 Token</button></div>
+    </form>
+  </section>
+</div>
+<div data-panel="ssh" hidden>
+  <section><h2>SSH 终端</h2>
+    <div class="terminal" id="terminal" aria-label="SSH 终端"></div>
+  </section>
+</div>
+<div data-panel="files" hidden>
+  <section><h2>文件分享</h2>
+    <p><small>共享目录 <span id="file-path">/</span>。这里与 WebDAV 共享同一批文件。</small></p>
+    <div class="actions">
+      <button id="file-parent" type="button">上一级</button>
+      <button id="file-refresh" type="button">刷新</button>
+      <button id="file-folder" data-admin type="button">新建目录</button>
+    </div>
+    <form data-admin id="file-upload">
+      <label>上传文件<input id="upload" type="file" required></label>
+      <div><button class="primary">上传</button> <small>单个文件最大 64 MiB。</small></div>
+    </form>
+    <ul class="file-list" id="file-list"></ul>
+  </section>
+  <section><h2>WebDAV</h2>
+    <label class="inline"><input id="dav-enable" data-admin type="checkbox">允许 WebDAV 客户端访问共享文件</label>
+    <p><small>使用 CodexLink 管理账号。开启后可在浏览器查看目录，或在 WebDAV 客户端添加此地址。</small></p>
+    <p><small id="dav-off">WebDAV 已关闭。</small><a id="dav-link" data-admin hidden></a></p>
+  </section>
+</div>
+<div id="codex-panel" class="cl-locked" data-panel="codex">
+<section id="cl-login" class="cl-login" aria-labelledby="cl-login-title">
+  <div class="cl-login-inner">
+    <div class="cl-terminal-icon" aria-hidden="true">›_</div>
+    <h2 id="cl-login-title">连接 Codex 账户</h2>
+    <p class="cl-description" id="cl-login-description">正在检查设备登录状态…</p>
+    <ol class="cl-steps" aria-label="登录进度"><li>获取授权码</li><li>登录并授权</li><li>返回对话</li></ol>
+    <div id="cl-code-box" hidden><span>设备授权码</span><strong id="cl-code"></strong><button type="button" id="cl-copy">复制</button></div>
+    <div class="cl-actions"><button type="button" class="primary" id="cl-login-start" data-admin hidden>获取授权码</button><a class="cl-auth-link" id="cl-auth-link" data-admin hidden target="_blank" rel="noopener noreferrer">打开授权页 ↗</a><button type="button" data-admin id="cl-login-cancel" hidden>取消授权</button></div>
+    <a href="#network" data-admin class="cl-network-link">配置网络代理</a>
+    <p id="cl-login-status" class="cl-status" role="status"></p>
+  </div>
+</section>
+
+  <div class="codex-layout">
+    <section class="codex-sidebar">
+      <label><select id="codex-workspace" aria-label="工作区"><option value="">全部工作区</option></select></label>
+      <div class="actions" id="codex-workspace-actions"><button id="codex-add-project" data-admin type="button">添加</button><button id="codex-delete-project" data-admin type="button" disabled>删除</button><button id="computer-open" data-admin type="button">控制电脑</button></div>
+      <label class="inline"><input id="codex-archived" type="checkbox">显示已归档</label>
+      <div class="codex-thread-top"><button id="codex-new" data-admin type="button" disabled>新对话</button><button id="qq-bots-open" type="button">QQ 机器人</button></div>
+      <div class="codex-threads" id="codex-threads"></div>
+      <button id="codex-more" type="button" hidden>更多对话</button>
+    </section>
+    <section class="codex-chat">
+      <div class="actions"><h2 id="codex-title">正在连接 CodeX 中</h2><button id="codex-unarchive" data-admin type="button" hidden>取消归档</button></div>
+      <button id="codex-open-question" type="button" hidden>查看提问</button>
+      <div class="codex-transcript" id="codex-transcript" tabindex="0" aria-label="对话消息"><button id="codex-old-messages" type="button" hidden>显示更多消息</button><div id="codex-message-rows"></div></div>
+      <form id="codex-form" data-admin>
+        <div class="codex-toolbar"><label>模型<select id="codex-model"></select></label><label>推理强度<select id="codex-effort"></select></label></div>
+        <label>消息<textarea id="codex-message" maxlength="33000"></textarea></label>
+        <input id="codex-attachment-picker" type="file" multiple hidden>
+        <ul id="codex-draft-files" class="codex-draft-files" aria-label="待发送附件" hidden></ul>
+        <div class="actions codex-composer-actions"><button id="codex-attach" data-admin type="button" aria-label="添加图片或文件" title="添加图片或文件">+</button><button class="primary" id="codex-send" data-admin disabled>正在连接</button><button id="codex-stop" data-admin type="button" disabled>停止</button><div class="codex-composer-info">
+          <small id="codex-quota">7 天额度 · —</small>
+          <small id="codex-composer-status" role="status">正在连接 CodeX 中</small>
+        </div></div>
+      </form>
+    </section>
+  </div>
+  <dialog id="codex-question" class="site-dialog codex-question" aria-labelledby="codex-question-title">
+    <form data-admin id="codex-question-form">
+      <h2 id="codex-question-title">Codex 需要你的输入</h2>
+      <p>回答后继续当前对话。</p>
+      <div id="codex-question-fields"></div>
+      <p id="codex-question-error" role="alert"></p>
+      <div class="actions"><button type="button" id="codex-question-later" data-view>稍后</button><button class="primary" id="codex-question-submit">提交答案</button></div>
+    </form>
+  </dialog>
+  <dialog id="qq-bots-dialog" class="site-dialog qq-dialog" aria-labelledby="qq-bots-title">
+    <h2 id="qq-bots-title">QQ 机器人</h2>
+    <div id="qq-bots-list" class="qq-bots"></div>
+    <form data-admin id="qq-bots-form" class="qq-bot-form" hidden>
+      <label>机器人 ID<input id="qq-bot-id" inputmode="numeric" pattern="[0-9]{1,24}" required autocomplete="off"></label>
+      <label>机器人 Key<input id="qq-bot-key" type="password" maxlength="256" required autocomplete="off"></label>
+      <div class="actions"><button class="primary" id="qq-bots-save" type="submit">保存</button></div>
+    </form>
+    <p id="qq-bots-feedback" role="status"></p>
+    <div class="actions qq-bot-footer"><button id="qq-bots-add" data-admin type="button">添加</button><button id="qq-bots-close" type="button">关闭</button></div>
+  </dialog>
+  <dialog id="qq-settings-dialog" class="site-dialog qq-settings" aria-labelledby="qq-settings-title">
+    <div class="qq-settings-heading">
+      <span class="qq-settings-badge" aria-hidden="true">QQ</span>
+      <div><h2 id="qq-settings-title"></h2><small id="qq-settings-thread"></small></div>
+    </div>
+    <form id="qq-settings-form" data-admin>
+      <div class="qq-settings-selects">
+        <label>模型<select id="qq-settings-model"></select></label>
+        <label>推理强度<select id="qq-settings-effort"></select></label>
+      </div>
+      <fieldset>
+        <legend>权限</legend>
+        <div class="qq-permission-options">
+          <label title="只读沙箱，拒绝额外权限"><input type="radio" name="qq-permission" value="deny" aria-description="只读沙箱，拒绝额外权限"><span>全部禁止</span></label>
+          <label title="需要额外权限时在 QQ 私聊审批"><input type="radio" name="qq-permission" value="ask" aria-description="需要额外权限时在 QQ 私聊审批"><span>询问</span></label>
+          <label title="允许完整系统访问"><input type="radio" name="qq-permission" value="allow" aria-description="允许完整系统访问"><span>全部允许</span></label>
+        </div>
+      </fieldset>
+      <small>设置从机器人发起的下一轮对话起生效。</small>
+      <p id="qq-settings-feedback" role="status"></p>
+      <div class="actions qq-settings-footer">
+        <button type="button" id="qq-settings-unbind" class="qq-unbind">解绑</button>
+        <button type="button" id="qq-settings-close" data-view>取消</button>
+        <button type="submit" id="qq-settings-save" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="qq-bind-dialog" class="site-dialog qq-dialog" aria-labelledby="qq-bind-title">
+    <h2 id="qq-bind-title">绑定 QQ 机器人</h2>
+    <div id="qq-bind-list" class="qq-bots"></div>
+    <p id="qq-bind-feedback" role="status"></p>
+    <div class="actions"><button id="qq-bind-close" type="button">取消</button></div>
+  </dialog>
+</div>
+<dialog id="computer-dialog" class="site-dialog" data-admin aria-labelledby="computer-title">
+  <h2 id="computer-title">控制电脑</h2>
+  <form id="computer-form">
+    <label>电脑系统
+      <select id="computer-platform">
+        <option value="windows7">Windows 7</option><option value="windows10">Windows 10</option>
+        <option value="windows11">Windows 11</option><option value="linux">Linux</option>
+        <option value="macos">macOS</option>
+      </select>
+    </label>
+  </form>
+  <form id="computer-confirm-form" hidden>
+    <p id="computer-media-help"></p>
+    <label>电脑端显示的六位配对码<input id="computer-pairing" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label>
+    <div class="actions"><button id="computer-confirm" class="primary" type="submit">确认并检测连接</button></div>
+  </form>
+  <p id="computer-help" role="status"></p>
+  <div class="actions" id="computer-actions">
+    <button id="computer-close" type="button">关闭</button>
+    <button id="computer-start" class="primary" type="submit" form="computer-form">开始控制</button>
+  </div>
+</dialog>
+<dialog id="usb-help-dialog" class="site-dialog" aria-labelledby="usb-help-title">
+  <h2 id="usb-help-title">USB 无法连接</h2>
+  <form id="usb-driver-form" data-admin>
+    <p>如果电脑没有出现 USB 网卡，请用 Wi-Fi 打开管理页，再选择系统。</p>
+    <p id="usb-selected-system"></p>
+    <small id="usb-package-status"></small>
+    <div class="actions">
+      <button id="usb-compat" type="button" hidden>兼容模式</button>
+      <button id="usb-driver-start" type="submit" class="primary">驱动安装</button>
+    </div>
+  </form>
+  <p id="usb-install-note" hidden></p>
+  <p id="usb-help-message" role="status"></p>
+  <p id="usb-control-note" data-admin hidden>仍然无法联网？请打开<a href="#codex" id="usb-computer-control" data-admin>「控制电脑」</a>，授权 Codex 操作这台电脑，排查并修复联网问题。</p>
+  <div class="actions usb-help-footer">
+    <button id="usb-driver-done" type="button" class="primary" data-admin hidden>完成，切回网卡</button>
+    <button id="usb-driver-failed" type="button" data-admin hidden>安装失败</button>
+    <button id="usb-help-close" type="button">关闭</button>
+  </div>
+</dialog>
+<dialog id="site-dialog" class="site-dialog" aria-labelledby="site-dialog-title">
+  <form id="site-dialog-form">
+    <h2 id="site-dialog-title"></h2>
+    <p id="site-dialog-message" hidden></p>
+    <input id="site-dialog-input" type="text" maxlength="4096" aria-labelledby="site-dialog-title" hidden>
+    <div class="actions">
+      <button type="button" id="site-dialog-cancel">取消</button>
+      <button class="primary" id="site-dialog-submit">确认</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="codex-image-preview" aria-label="图片预览，轻点关闭" tabindex="-1">
+  <img id="codex-preview-image" alt="" draggable="false">
+</dialog>
+</main>
+<script src="/terminal-assets/xterm.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const value = id => $(id).value;
+let loaded = false, networkList = '', savedList = '', discoveryList = '', current;
+let chooser = false, activePanel = 'codex', folder = [], terminal, socket;
+let sshRetry, sshRetryDelay = 1000;
+let siteRole = '';
+let usbStatus, usbSystems = "", usbToken = '', usbHeartbeat, usbBusy = false, usbPlan = '', usbCompatFailed = false;
+let computerToken = '', computerBusy = false;
+const adminView = () => siteRole === 'admin';
+function setActionLink(link, url) {
+  link.setAttribute('data-admin','');
+  if (adminView()) link.href = url;
+  else {
+    link.removeAttribute('href');
+    link.setAttribute('role','link');
+  }
+}
+function siteDialog(title, message, initialValue) {
+  const dialog = $('site-dialog');
+  if (dialog.open) return Promise.resolve(null);
+  const input = $('site-dialog-input');
+  const text = $('site-dialog-message');
+  const wantsInput = initialValue !== undefined;
+  $('site-dialog-title').textContent = title;
+  text.textContent = message || '';
+  text.hidden = !message;
+  input.hidden = !wantsInput;
+  input.value = initialValue || '';
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    $('site-dialog-form').onsubmit = event => {
+      event.preventDefault();
+      dialog.close('confirm');
+    };
+    $('site-dialog-cancel').onclick = () => dialog.close();
+    dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'confirm' ? (wantsInput ? input.value : true) : null);
+    }, {once:true});
+    dialog.showModal();
+    if (wantsInput) {input.focus();input.select();}
+    else $('site-dialog-cancel').focus();
+  });
+}
+window.siteConfirm = (title, message) => siteDialog(title, message);
+window.sitePrompt = (title, initialValue = '') => siteDialog(title, '', initialValue);
+function notice(message, error = false) {
+  $('notice').textContent = message;
+  $('notice').classList.toggle('error', error);
+}
+async function api(path, body) {
+  const headers = {'X-OpenStick-Request':'1'};
+  const post = body !== undefined;
+  if (post) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/api/' + path,{method:post?'POST':'GET',headers,body:post?JSON.stringify(body):undefined,cache:'no-store'});
+  if (response.status === 401) location.reload();
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || '请求失败');
+  }
+  const content = await response.text();
+  return content && response.headers.get('content-type')?.includes('application/json') ? JSON.parse(content) : null;
+}
+async function refresh() {
+  try {
+    const s = await api('status');
+    current = s;
+    $('hotspot-ssid').textContent = s.hotspotSSID;
+    $('state').textContent = [s.message, s.mode === 'client' ? s.connectedSSID : ''].filter(Boolean).join(' · ');
+    $('ip').textContent = s.ip || '—';
+    setActionLink($('fixed'),'http://' + s.fixed + '/');
+    $('fixed').textContent = s.fixed;
+    if (!loaded) { $('ssid').value = s.ssid; $('hidden').checked = s.hidden; loaded = true; }
+    const isChooser = adminView() && !s.viaUSB && location.hostname.toLowerCase() === s.shared && s.mode === 'client' && s.peers.length > 1;
+    if (chooser !== isChooser) {
+      chooser = isChooser;
+      showPanel();
+    }
+    const discovery = JSON.stringify(s.peers);
+    if (discovery !== discoveryList) {
+      discoveryList = discovery;
+      $('devices').replaceChildren();
+      for (const p of s.peers) {
+        const link = document.createElement('a');
+        setActionLink(link,'http://' + p.Host + '/');
+        link.textContent = p.Host + ' · ' + p.IP;
+        const row = document.createElement('li');
+        row.append(link);
+        $('devices').append(row);
+      }
+    }
+    renderSavedWiFi(s.savedWiFi || [], s.connectedSSID, s.scanStatus);
+    const list = JSON.stringify(s.networks);
+    if (list !== networkList) {
+      networkList = list;
+      const selected = value('networks');
+      $('networks').replaceChildren(new Option('选择搜索结果，或在下方手动填写',''));
+      const descriptions = s.networks.map(n => n.SSID + ' · ' + n.Signal + '% · ' + (n.Security || '开放'));
+      for (const [i, n] of s.networks.entries()) $('networks').add(new Option(descriptions[i],n.SSID));
+      if (s.networks.some(n => n.SSID === selected)) $('networks').value = selected;
+    }
+  } catch { $('state').textContent = '暂时无法连接设备，正在重试…'; }
+}
+function action(id, event, job) {
+  $(id).addEventListener(event, async e => {
+    e.preventDefault();
+    const button=e.submitter || (e.currentTarget.tagName==='BUTTON' ? e.currentTarget : null);
+    if (button) button.disabled=true;
+    try { await job(); } catch (err) { notice(err.message,true); }
+    finally { if (button) button.disabled=false; }
+  });
+}
+$('networks').onchange=()=>{if(value('networks')){$('ssid').value=value('networks');$('hidden').checked=false;}};
+$('scan').onclick = async () => {
+  $('scan').disabled = true;
+  try {
+    await api('scan',{});
+    await refresh();
+  } catch (err) { notice(err.message,true); }
+  finally { $('scan').disabled = current?.scanStatus === 'scanning'; }
+};
+action('join','submit',async()=>{
+  const same = current && current.ssid === value('ssid');
+  await api('wifi',{SSID:value('ssid'),WiFiPassword:value('wifi-pass'),Hidden:$('hidden').checked,Address:same?current.address:'',Gateway:same?current.gateway:'',DNS:same?current.dns:''});
+  $('wifi-pass').value='';
+  notice('设备正在连接。切到目标 Wi-Fi 后，打开 ' +(current?.fixed || 'codexlink.local')+'。如果都无法连接，请重新连接热点 ' + (current?.hotspotSSID || 'codexlink') + '。');
+});
+const clearSavedWiFi = $('saved-wifi-clear');
+let clearingSavedWiFi = false;
+clearSavedWiFi.onclick = async () => {
+  if (!adminView() || clearSavedWiFi.disabled ||
+      !await window.siteConfirm('删除所有已保存 Wi-Fi', '删除后，设备会断开当前 Wi-Fi 并返回配置热点。确认删除？')) return;
+  clearingSavedWiFi = true;
+  clearSavedWiFi.disabled = true;
+  try {
+    await api('wifi/clear', {});
+    notice('已删除所有已保存的 Wi-Fi。请重新连接热点 ' + (current?.hotspotSSID || 'codexlink') + '。');
+    await refresh();
+  } catch (err) { notice(err.message, true); }
+  finally {
+    clearingSavedWiFi = false;
+    clearSavedWiFi.disabled = !current?.savedWiFi?.length;
+  }
+};
+function renderSavedWiFi(saved, connected, scanStatus) {
+  clearSavedWiFi.disabled = clearingSavedWiFi || !saved.length;
+  const signature = JSON.stringify([saved, connected, scanStatus]);
+  if (signature === savedList) return;
+  savedList = signature;
+  const rows = saved.map(network => {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    const state = document.createElement('small');
+    state.textContent = network.SSID === connected ? '已连接' : scanStatus === 'scanning' ? '检测中' :
+      network.detected === true ? '已检测到' : network.detected === false ? '未检测到' : '尚未检测';
+    name.append(network.SSID, state);
+    row.append(name);
+    const remove = document.createElement('button');
+    remove.setAttribute('data-admin','');
+    remove.type = 'button';
+    remove.textContent = '删除';
+    remove.setAttribute('aria-label', '删除 ' + network.SSID);
+    remove.onclick = async () => {
+      const warning = network.SSID === connected ? '？这会断开当前 Wi-Fi。' : '？';
+      if (!await window.siteConfirm('删除 Wi-Fi', '删除 ' + network.SSID + warning)) return;
+      remove.disabled = true;
+      try {
+        await api('wifi/delete', {SSID:network.SSID});
+        await refresh();
+        notice('已删除 ' + network.SSID);
+      } catch (err) { notice(err.message, true); }
+      finally { remove.disabled = false; }
+    };
+    row.append(remove);
+    return row;
+  });
+  if (!rows.length) rows.push(Object.assign(document.createElement('li'), {textContent:'暂无已保存的 Wi-Fi'}));
+  const footer = $('saved-wifi-footer');
+  while (footer.parentElement.firstElementChild !== footer)
+    footer.parentElement.firstElementChild.remove();
+  footer.before(...rows);
+  $('scan').disabled = scanStatus === 'scanning';
+  if (scanStatus) $('scan-feedback').textContent = ({scanning:'正在搜索 Wi-Fi…',done:'搜索完成。',partial:'Wi-Fi 搜索未完全完成。'})[scanStatus] || '';
+}
+action('hotspot','submit',async()=>{
+  await api('hotspot',{Password:value('ap-pass')});$('ap-pass').value='';notice('热点密码已修改，请使用新密码重新连接。');
+});
+function showPanel() {
+  if (!siteRole) return;
+  const next = location.hash.slice(1);
+  activePanel = ['proxy','tunnel'].includes(next) ? 'network' :
+    ['network','ssh','files','codex'].includes(next) ? next : 'codex';
+  document.body.classList.toggle('codex-active', activePanel === 'codex' && !chooser);
+  document.body.classList.toggle('ssh-active', activePanel === 'ssh' && !chooser);
+  $('chooser').hidden = !chooser;
+  $('navigation').hidden = chooser;
+  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = chooser || panel.dataset.panel !== activePanel;
+  for (const link of $('navigation').querySelectorAll('a')) {
+    if (link.hash === '#' + activePanel) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  if (chooser || activePanel !== 'ssh') stopSSH();
+  if (chooser) return;
+  if (activePanel === 'codex') { window.openCodexPanel?.(); return; }
+  if (activePanel === 'ssh') { connectSSH(); return; }
+  if (activePanel === 'network') {
+    refreshUSB().catch(err=>{$('usb-state').textContent=err.message;});
+    refreshProxy().catch(err=>notice(err.message,true));
+    window.clSubscriptionRefresh?.();
+    refreshProxyDomains().catch(err => {$('proxy-domain-status').textContent=err.message;});
+  }
+  services().catch(err => notice(err.message,true));
+  if (activePanel === 'files') listFiles().catch(err => notice(err.message,true));
+}
+function fitTerminal() {
+  if (!terminal || activePanel !== 'ssh' || chooser) return;
+  const frame = $('terminal');
+  const cell = terminal._core?._renderService?.dimensions?.css?.cell;
+  const columns = Math.min(240,Math.max(20,Math.floor((frame.clientWidth-28)/(cell?.width || 8.4))));
+  const rows = Math.min(100,Math.max(5,Math.floor((frame.clientHeight-16)/(cell?.height || 17))));
+  if (terminal.cols === columns && terminal.rows === rows) return;
+  terminal.resize(columns,rows);
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({Columns:columns,Rows:rows}));
+}
+window.addEventListener('hashchange',showPanel);
+window.addEventListener('resize',fitTerminal);
+window.addEventListener('pagehide',stopSSH);
+window.addEventListener('pageshow',connectSSH);
+function stopSSH() {
+  clearTimeout(sshRetry);
+  sshRetry=undefined;
+  sshRetryDelay=1000;
+  const connection=socket;
+  socket=undefined;
+  connection?.close();
+}
+function connectSSH() {
+  if (activePanel !== 'ssh' || chooser || socket || sshRetry || !window.Terminal) return;
+  if (!terminal) {
+    terminal=new Terminal({cols:40,rows:17,cursorBlink:true,theme:{background:'#000000'}});
+    terminal.open($('terminal'));
+    terminal.onData(data=>{
+      if (socket?.readyState===WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
+    });
+  }
+  fitTerminal();
+  if (!adminView()) return;
+  const endpoint = new URL('/api/services/ssh',location.href);
+  endpoint.protocol='wss:';
+  const connection = new WebSocket(endpoint);
+  socket=connection;
+  connection.binaryType='arraybuffer';
+  let opened=0;
+  const connectTimeout=setTimeout(()=>connection.close(),10000);
+  connection.onopen=()=>{
+    clearTimeout(connectTimeout);
+    if (socket!==connection) return;
+    opened=performance.now();
+    terminal.reset();
+    connection.send(JSON.stringify({Columns:terminal.cols,Rows:terminal.rows}));
+    terminal.focus();
+  };
+  connection.onmessage=e=>{
+    if (socket===connection) terminal.write(new Uint8Array(e.data));
+  };
+  connection.onclose=()=>{
+    clearTimeout(connectTimeout);
+    if (socket !== connection) return;
+    socket=undefined;
+    if (opened && performance.now()-opened>=5000) sshRetryDelay=1000;
+    sshRetry=setTimeout(()=>{
+      sshRetry=undefined;
+      connectSSH();
+    },sshRetryDelay);
+    sshRetryDelay=Math.min(sshRetryDelay*2,10000);
+  };
+}
+const fileRoot='/api/files';
+function fileURL(path, directory=false) {
+  return fileRoot + '/' + path.map(encodeURIComponent).join('/') + (directory && path.length ? '/' : '');
+}
+async function fileRequest(path, method, body) {
+  const response = await fetch(path,{method,body,headers:{'X-OpenStick-Request':'1',Depth:'1'},cache:'no-store'});
+  if (response.status === 401) location.reload();
+  if (!response.ok) {
+    const detail = await response.json().catch(()=>null);
+    throw new Error(detail?.error || '文件操作失败（' + response.status + '）');
+  }
+  return response;
+}
+async function listFiles() {
+  const snapshot = folder;
+  const listing = await fileRequest(fileURL(snapshot,true),'PROPFIND');
+  const xml = new DOMParser().parseFromString(await listing.text(),'application/xml');
+  if (snapshot !== folder) return;
+  const children=[];
+  for (const row of xml.getElementsByTagNameNS('DAV:','response')) {
+    const href = row.getElementsByTagNameNS('DAV:','href')[0]?.textContent;
+    if (!href) continue;
+    const path = new URL(href,location.origin).pathname.slice(fileRoot.length).split('/').filter(Boolean).map(decodeURIComponent);
+    if (path.length !== snapshot.length+1 || !snapshot.every((part,index)=>path[index]===part)) continue;
+    children.push({name:path.at(-1),path,directory:row.getElementsByTagNameNS('DAV:','collection').length>0});
+  }
+  children.sort((a,b)=>Number(b.directory)-Number(a.directory) || a.name.localeCompare(b.name));
+  $('file-path').textContent='/' + snapshot.join('/');
+  $('file-parent').disabled=!snapshot.length;
+  $('file-list').replaceChildren();
+  if (snapshot.length) {
+    const row = document.createElement('li');
+    const parent = document.createElement('a');
+    parent.href = fileURL(snapshot.slice(0,-1),true);
+    parent.textContent = '../';
+    parent.setAttribute('aria-label','返回上一级');
+    parent.onclick = event => {
+      event.preventDefault();
+      $('file-parent').click();
+    };
+    row.append(parent);
+    $('file-list').append(row);
+  }
+  for (const item of children) {
+    const li=document.createElement('li');
+    const label=document.createElement('a');
+    if (item.directory) label.href=fileURL(item.path,true);
+    else setActionLink(label,fileURL(item.path));
+    label.textContent=item.name + (item.directory?'/':'');
+    if (item.directory) label.onclick=e=>{
+      e.preventDefault();
+      folder=item.path;
+      listFiles().catch(err=>notice(err.message,true));
+    };
+    li.append(label);
+    $('file-list').append(li);
+    const remove=document.createElement('button');
+    remove.setAttribute('data-admin','');
+    remove.textContent='删除';
+    remove.onclick=async()=>{
+      if (!await window.siteConfirm('删除共享文件', '删除 ' + item.name + (item.directory?' 及其内容？':'？'))) return;
+      try {await fileRequest(fileURL(item.path),'DELETE');await listFiles();}
+      catch(err){notice(err.message,true);}
+    };
+    li.append(remove);
+  }
+  if (!children.length) $('file-list').append(Object.assign(document.createElement('li'),{textContent:'此共享目录暂无文件，可以上传文件或新建目录。'}));
+}
+action('file-parent','click',async()=>{folder=folder.slice(0,-1);await listFiles();});
+action('file-refresh','click',listFiles);
+action('file-folder','click',async()=>{
+  const name=(await window.sitePrompt('目录名称'))?.trim();
+  if (!name) return;
+  if (name==='.' || name==='..' || /[\\/]/.test(name)) throw new Error('目录名称无效');
+  await fileRequest(fileURL([...folder,name]),'MKCOL');
+  await listFiles();
+});
+action('file-upload','submit',async()=>{
+  const file=$('upload').files[0];
+  if (!file) return;
+  if (file.size>64*1024*1024) throw new Error('单个文件最大 64 MiB');
+  await fileRequest(fileURL([...folder,file.name]),'PUT',file);
+  $('file-upload').reset();
+  await listFiles();
+  notice('文件已上传');
+});
+// Downloads are normal browser navigations. Mutations always use fetch.
+$('dav-link').textContent=location.origin + '/webdav/';
+action('dav-enable','change',async()=>{
+  const enabled=$('dav-enable').checked;
+  try {await api('services/webdav',{Enabled:$('dav-enable').checked});}
+  catch(err){$('dav-enable').checked=!$('dav-enable').checked;throw err;}
+  showDAV(enabled);
+});
+function showDAV(enabled) {
+  $('dav-enable').checked=enabled;
+  setActionLink($('dav-link'),location.origin + '/webdav/');
+  $('dav-link').hidden=!enabled;
+  $('dav-off').hidden=enabled;
+}
+async function services() {
+  const status=await api('services');
+  showDAV(status.webdav);
+  $('tunnel-state').textContent=({unavailable:'cloudflared 未安装',stopped:'已停止',connecting:'正在连接',connected:'已连接 Cloudflare',failed:'连接失败',activating:'正在启动'})[status.tunnel] || status.tunnel;
+  $('tunnel-token').placeholder=status.tokenSaved?'留空可使用已保存的 Token':'粘贴 Tunnel Token';
+  $('tunnel-start').hidden=!['stopped','failed'].includes(status.tunnel);
+  $('tunnel-stop').hidden=!['activating','connecting','connected'].includes(status.tunnel);
+  $('tunnel-forget').disabled=!status.tokenSaved;
+}
+async function tunnel(action, token='') {
+  await api('services/tunnel',{Action:action,Token:token});
+  $('tunnel-token').value='';
+  await services();
+}
+action('tunnel-form','submit',()=>{
+  if(!$('tunnel-start').hidden) return tunnel('start',value('tunnel-token'));
+});
+action('tunnel-stop','click',()=>tunnel('stop'));
+action('tunnel-forget','click',async()=>{if(await window.siteConfirm('清除 Token','停止隧道并清除已保存的 Token？'))await tunnel('forget');});
+function renderUSBHelp() {
+  const os = usbStatus?.systems.find(entry=>entry.id === value('usb-platform'));
+  const linux = os?.id === 'linux', win7 = os?.id === 'windows7';
+  const compat = usbPlan === 'compat' || win7;
+  const plan = value('usb-linux-plan');
+  const available = linux && plan === 'ecm' ? os?.alternateAvailable : os?.available;
+  const networkBusy = usbBusy || usbStatus?.mode === 'drivers';
+  const mediaBusy = networkBusy || usbStatus?.viaUSB;
+  const settingsLocked = networkBusy || ['ecm','ncm','rndis'].includes(usbStatus?.mode);
+  $('usb-platform').disabled = settingsLocked;
+  $('usb-plan-label').hidden = !linux;
+  $('usb-linux-plan').disabled = settingsLocked;
+  $('usb-help').textContent = win7 ? '安装驱动' : '无法连接？';
+  $('usb-selected-system').textContent = !os ? '' : os.name + (linux ?
+    ' · ' + $('usb-linux-plan').selectedOptions[0].textContent : '');
+  const macHelp = os?.id === 'macos' && !usbToken;
+  $('usb-driver-form').hidden = !!usbToken || macHelp;
+  $('usb-install-note').hidden = !usbToken;
+  $('usb-install-note').textContent = compat
+    ? '在电脑上打开 USB 盘，运行配置程序。按程序提示点击「完成，切回网卡」。'
+    : linux ? '在电脑上打开 USB 盘，按 README.TXT 的说明检查驱动，再点击「完成，切回网卡」。'
+    : '在电脑上打开 USB 驱动盘，双击 SETUP.CMD，按提示操作。';
+  $('usb-driver-done').hidden = $('usb-driver-failed').hidden = !usbToken;
+  $('usb-driver-done').disabled = $('usb-driver-failed').disabled = $('usb-help-close').disabled = usbBusy;
+  $('usb-driver-failed').textContent = compat || linux ? '配置失败' : '安装失败';
+  $('usb-help-close').textContent = usbToken ? '取消并退出驱动盘' : '关闭';
+  $('usb-driver-start').disabled = mediaBusy || !available;
+  $('usb-driver-start').textContent = linux ? '检查驱动' : '安装驱动';
+  $('usb-compat').hidden = !os || win7 || os.id === 'macos';
+  $('usb-compat').disabled = mediaBusy || !os?.compatAvailable;
+  $('usb-control-note').hidden = !macHelp && (!adminView() || !!usbToken || !(usbCompatFailed || usbStatus?.mode === 'rndis'));
+  let status = available ? '' : '当前方案暂无离线驱动。';
+  if (!available && !linux && os?.compatAvailable) status += ' 可以选择兼容模式。';
+  $('usb-package-status').textContent = usbStatus?.viaUSB ? '请先通过 Wi-Fi 打开管理页，再切换网卡模式或挂载驱动盘。' : status;
+}
+function usbHelpMessage(text, error = false) {
+  $('usb-help-message').textContent = text;
+  $('usb-help-message').classList.toggle('error',error);
+}
+async function refreshUSB() {
+  const status = await api('usb');
+  usbStatus = status;
+  if (adminView() && status.computer) renderComputerButton(status.computer);
+  const online = ['ncm','ecm','rndis'].includes(status.mode);
+  $('usb-state').textContent = online ? (status.linkUp ? 'USB 网卡已连接' : 'USB 网卡已开启，等待电脑识别') +
+    (status.mode === 'rndis' ? ' · 兼容模式' : '') :
+    status.mode === 'drivers' ? '正在使用 USB 驱动盘' : 'USB 网卡已关闭';
+  $('usb-toggle').textContent = online ? '关闭 USB 网卡' : '打开 USB 网卡';
+  $('usb-toggle').disabled = usbBusy || status.mode === 'drivers' || (!online && !status.systems.length);
+  $('usb-details').hidden = !online;
+  const address = 'https://codexlink.local/';
+  $('usb-gateway').textContent = 'codexlink.local';
+  setActionLink($('usb-gateway'),address);
+  const devices = status.devices.map(device=>[device.name,device.ip,device.mac].filter(Boolean).join(' · '));
+  $('usb-clients').replaceChildren(...(devices.length ? devices : ['暂无已连接设备'])
+    .map(text=>Object.assign(document.createElement('li'),{textContent:text})));
+  const systems = JSON.stringify(status.systems);
+  if (systems !== usbSystems) {
+    const select = $('usb-platform'), selected = select.value;
+    select.replaceChildren(...status.systems.map(os=>new Option(os.name,os.id)));
+    if (status.systems.some(os=>os.id===selected)) select.value=selected;
+    else {
+      const ua = navigator.userAgent;
+      select.value = ua.includes('Windows NT 6.1') ? 'windows7' :
+        ua.includes('Windows') ? 'windows10' : ua.includes('Macintosh') ? 'macos' : 'linux';
+      if (select.value === 'linux' && ['ecm','ncm'].includes(status.mode)) $('usb-linux-plan').value = status.mode;
+      if (ua.includes('Windows NT 10.0')) navigator.userAgentData?.getHighEntropyValues(['platformVersion'])
+        .then(info=>{if (!select.disabled && select.value === 'windows10' && Number((info.platformVersion || '').split('.')[0]) >= 13) {
+          select.value = 'windows11'; renderUSBHelp();
+        }}).catch(()=>{});
+    }
+    usbSystems = systems;
+  }
+  renderUSBHelp();
+}
+$('usb-toggle').onclick = async () => {
+  if (!usbStatus || usbBusy) return;
+  usbBusy = true;
+  $('usb-toggle').disabled = true;
+  try {
+    const enabled = ['ncm','ecm','rndis'].includes(usbStatus.mode);
+    const system = value('usb-platform');
+    if (!enabled && system === 'windows7') {
+      usbBusy = false;
+      $('usb-help').click();
+      return;
+    }
+    const mode = system === 'linux' ? value('usb-linux-plan') : system === 'macos' ? 'ecm' : 'ncm';
+    if (enabled || mode) await api('usb',{Mode:enabled ? 'off' : mode});
+  } catch(err) { notice(err.message,true); }
+  finally {
+    usbBusy = false;
+    refreshUSB().catch(err=>{$('usb-state').textContent=err.message;});
+  }
+};
+$('usb-help').onclick = () => {
+  usbHelpMessage('');
+  $('usb-help-dialog').showModal();
+  renderUSBHelp();
+  if (value('usb-platform') === 'macos') return;
+  refreshUSB().catch(err=>usbHelpMessage(err.message,true));
+};
+$('usb-platform').onchange = renderUSBHelp;
+$('usb-linux-plan').onchange = renderUSBHelp;
+$('usb-driver-form').onsubmit = async event => {
+  event.preventDefault();
+  if ($('usb-driver-start').disabled) return;
+  const plan = value('usb-linux-plan');
+  await startUSBMedia(value('usb-platform') === 'linux' ? plan : 'install');
+};
+$('usb-compat').onclick = () => startUSBMedia('compat');
+async function startUSBMedia(plan) {
+  if (!adminView() || usbBusy || usbStatus?.viaUSB) return;
+  usbBusy = true;
+  usbHelpMessage('正在挂载 USB 驱动盘…');
+  renderUSBHelp();
+  try {
+    const {token} = await api('usb',{Mode:'drivers',System:value('usb-platform'),Plan:plan});
+    usbToken = token;
+    usbPlan = plan;
+    usbHelpMessage('');
+    clearInterval(usbHeartbeat);
+    usbHeartbeat = setInterval(()=>{
+      if (usbToken && !usbBusy) api('usb',{Mode:'keepalive',Token:usbToken}).catch(err=>usbHelpMessage(err.message,true));
+    },20000);
+  } catch(err) { usbHelpMessage(err.message,true); }
+  finally {
+    usbBusy = false;
+    renderUSBHelp();
+    refreshUSB().catch(err=>usbHelpMessage(err.message,true));
+  }
+}
+async function exitUSBHelp(result = 'cancel') {
+  if (usbBusy) return;
+  if (usbToken) {
+    usbBusy = true;
+    renderUSBHelp();
+    usbHelpMessage('正在切回 USB 网卡…');
+    try {
+      const system = value('usb-platform');
+      const compat = usbPlan === 'compat' || system === 'windows7';
+      await api('usb',{Mode:'restore',Token:usbToken,Complete:result === 'done'});
+      clearInterval(usbHeartbeat);
+      usbToken = '';
+      if (result === 'failed') {
+        usbCompatFailed = compat;
+        usbHelpMessage(compat ? '兼容模式配置失败。' :
+          system === 'macos' ? '安装失败。请确认驱动适用于当前 macOS 版本。' :
+          system === 'linux' ? '检查驱动失败，请选择兼容模式。' :
+          '驱动安装失败，请选择兼容模式。',true);
+      } else if (result === 'done') {
+        usbCompatFailed = false;
+        usbHelpMessage('正在重新识别 USB 网卡。请在电脑上测试联网。');
+      }
+    } catch(err) {
+      usbHelpMessage(err.message,true);
+      return;
+    } finally { usbBusy = false; renderUSBHelp(); }
+  }
+  if (result === 'cancel') $('usb-help-dialog').close();
+  refreshUSB().catch(err=>notice(err.message,true));
+}
+$('usb-help-close').onclick = () => exitUSBHelp();
+$('usb-driver-failed').onclick = () => exitUSBHelp('failed');
+$('usb-driver-done').onclick = () => exitUSBHelp('done');
+$('usb-computer-control').onclick = () => {
+  $('usb-help-dialog').close();
+  if (adminView()) $('computer-open').click();
+};
+$('usb-help-dialog').addEventListener('cancel',event=>{event.preventDefault();exitUSBHelp();});
+window.addEventListener('pagehide',()=>{
+  if (!usbToken) return;
+  fetch('/api/usb',{method:'POST',keepalive:true,
+    headers:{'X-OpenStick-Request':'1','Content-Type':'application/json'},
+    body:JSON.stringify({Mode:'restore',Token:usbToken})}).catch(()=>{});
+});
+function renderComputerButton(state) {
+  $('computer-open').textContent = state === 'connected' ? '已连接电脑' : '控制电脑';
+}
+$('computer-open').onclick = async () => {
+  if (!adminView() || computerBusy) return;
+  const status = await api('usb').catch(()=>null);
+  const connected = status?.computer === 'connected';
+  renderComputerButton(status?.computer);
+  $('computer-help').textContent = connected ? '电脑已通过 USB 连接。可在 Codex 对话中使用当前授权的终端或桌面，关闭电脑端程序即可断开。' : '';
+  $('computer-form').hidden = connected;
+  $('computer-confirm-form').hidden = true;
+  if (value('usb-platform')) $('computer-platform').value = value('usb-platform');
+  $('computer-start').disabled = false;
+  $('computer-dialog').showModal();
+};
+function watchComputerSetup(token) {
+  setTimeout(async () => {
+    if (computerToken !== token || !$('computer-dialog').open) return;
+    try {
+      const status = await api('usb');
+      if (computerToken !== token) return;
+      if (status.computer === 'failed' || status.computer === 'idle') {
+        computerToken = '';
+        $('computer-help').textContent = '配对已过期，请重新点击开始控制。';
+        $('computer-confirm-form').hidden = true;
+        $('computer-form').hidden = false;
+        return;
+      }
+    } catch {}
+    if (computerToken === token) watchComputerSetup(token);
+  }, 3500);
+}
+$('computer-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!adminView() || computerBusy) return;
+  computerBusy = true;
+  $('computer-start').disabled = true;
+  try {
+    const system = value('computer-platform');
+    $('computer-help').textContent = '正在准备 USB 控制盘…';
+    const {token} = await api('usb',{Mode:'computer-start',System:system});
+    computerToken = token;
+    watchComputerSetup(token);
+    $('computer-form').hidden = true;
+    $('computer-pairing').value = '';
+    $('computer-media-help').textContent = system.startsWith('windows') ?
+      '双击 USB 盘中的 SETUP.EXE，在电脑上点击「允许控制」，然后输入六位配对码。' :
+      '在 USB 盘目录打开终端，运行 sh ./SETUP.SH。按提示允许后，输入六位配对码。';
+    $('computer-confirm-form').hidden = false;
+    $('computer-help').textContent = '';
+  } catch (err) { $('computer-help').textContent = err.message; }
+  finally { computerBusy = false; $('computer-start').disabled = false; }
+};
+$('computer-confirm-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!adminView() || computerBusy || !computerToken) return;
+  computerBusy = true;
+  $('computer-confirm').disabled = true;
+  const token = computerToken;
+  try {
+    await api('usb',{Mode:'computer-confirm',Token:token,Pairing:value('computer-pairing').trim()});
+    $('computer-help').textContent = '正在检测电脑连接…';
+    const until = Date.now() + 25000;
+    while (computerToken === token) {
+      if (Date.now() > until) throw new Error('连接超时，请关闭窗口后重新配对。');
+      const status = await api('usb');
+      if (status.computer === 'connected') {
+        computerToken = '';
+        renderComputerButton('connected');
+        $('computer-dialog').close();
+        break;
+      }
+      if (status.computer === 'failed') throw new Error('连接已超时。请检查 USB 线和电脑端程序，然后重新配对。');
+      await new Promise(resolve=>setTimeout(resolve,1600));
+    }
+  } catch (err) { $('computer-help').textContent = err.message; }
+  finally { computerBusy = false; $('computer-confirm').disabled = false; }
+};
+async function closeComputer() {
+  if (computerToken) {
+    try {
+      await api('usb',{Mode:'computer-cancel',Token:computerToken});
+      computerToken = '';
+    } catch (err) {
+      const status = await api('usb').catch(()=>null);
+      if (!status || ['setup','checking'].includes(status.computer)) {
+        $('computer-help').textContent = err.message;
+        return;
+      }
+      computerToken = '';
+    }
+  }
+  $('computer-dialog').close();
+}
+$('computer-close').onclick = closeComputer;
+$('computer-dialog').addEventListener('cancel',event=>{event.preventDefault();closeComputer();});
+window.addEventListener('pagehide',()=>{
+  if (!computerToken) return;
+  fetch('/api/usb',{method:'POST',keepalive:true,
+    headers:{'X-OpenStick-Request':'1','Content-Type':'application/json'},
+    body:JSON.stringify({Mode:'computer-cancel',Token:computerToken})}).catch(()=>{});
+});
+async function refreshProxy() {
+  const p=await api('services/proxy');
+  $('proxy-endpoint').textContent=p.running ? (p.endpoint ? p.endpoint + ' · ' : '') + '运行中' : '未运行';
+  const node=p.nodeStatus || {};
+  const state = p.reason==='hotspot' ? 'hotspot' : p.mode==='direct' ? 'bypass' :
+    !p.running ? 'stopped' : node.state || 'pending';
+  const statuses={ok:'代理正常',abnormal:'代理异常',checking:'正在检测节点',pending:'等待检测',
+    unavailable:'检测暂不可用',hotspot:'热点模式，未检测',bypass:'使用主线路',noGateway:'没有默认网关',stopped:'代理未运行'};
+  const indicator=$('proxy-node-status');
+  indicator.textContent=(statuses[state] || '等待检测') +
+    (state==='ok' && node.node ? ' · '+node.node : state==='checking' && node.total ? ' · '+(node.visited+1)+'/'+node.total : '');
+  indicator.classList.toggle('error',state==='abnormal');
+  $('proxy-mode').textContent=({direct:'跟随主线路直连',rule:'本机分流'})[p.mode] || '—';
+  $('proxy-gateway').textContent=p.gateway ? p.gateway+(p.interface?' · '+p.interface:'') : '—';
+  $('proxy-health').textContent=p.reason==='hotspot' ? '热点模式，未检测' :
+    p.reason==='noGateway' ? '没有默认网关' :
+    p.mainHealthy===true ? '可用' : p.mainHealthy===false ? '检测未通过' : '等待检测';
+  if (p.mainHealthy === true || p.mainHealthy === false)
+    $('proxy-health').textContent += p.mainHealthy ? ' · 有代理' : ' · 无代理';
+  $('proxy-checked').textContent=p.checkedAt ? new Date(p.checkedAt).toLocaleString() : '—';
+}
+async function refreshProxyDomains() {
+  const {domains=[]}=await api('proxy/domains');
+  const list=$('proxy-domain-list');
+  list.replaceChildren();
+  for (const domain of domains) {
+    const item=document.createElement('li');
+    const name=document.createElement('span');
+    const remove=document.createElement('button');
+    name.textContent=domain;
+    item.append(name);
+    list.append(item);
+    remove.setAttribute('data-admin','');
+    remove.type='button';
+    remove.textContent='删除';
+    remove.setAttribute('aria-label','删除代理域名 '+domain);
+    remove.onclick=async()=>{
+      if(!await window.siteConfirm('删除代理域名','删除「'+domain+'」的自定义代理规则？'))return;
+      remove.disabled=true;
+      try {
+        await api('proxy/domains/delete',{domain});
+        await refreshProxyDomains();
+        $('proxy-domain-status').textContent='已删除规则';
+      } catch(err) { $('proxy-domain-status').textContent=err.message; }
+      finally {remove.disabled=false;}
+    };
+    item.append(remove);
+  }
+}
+$('proxy-domain-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=event.currentTarget.querySelector('button');
+  button.disabled=true;
+  try {
+    await api('proxy/domains/add',{domain:value('proxy-domain').trim()});
+    $('proxy-domain').value='';
+    await refreshProxyDomains();
+    $('proxy-domain-status').textContent='已添加规则';
+  } catch(err) { $('proxy-domain-status').textContent=err.message; }
+  finally {button.disabled=false;}
+};
+const sessionReady = api('session').then(session => {
+  siteRole = 'admin';
+  document.documentElement.dataset.role = siteRole;
+  if (!adminView()) {
+    for (const link of document.querySelectorAll('a[data-admin]')) setActionLink(link,'');
+  }
+  showPanel();
+  refresh();
+  setInterval(refresh,4000);
+  setInterval(()=>{
+    if(activePanel==='codex' && adminView() && !chooser && !computerBusy)
+      api('usb').then(status=>renderComputerButton(status.computer)).catch(()=>{});
+  },10000);
+  setInterval(()=>{
+    if(activePanel==='network' && !chooser) {
+      services().catch(()=>{});
+      refreshUSB().catch(()=>{});
+      refreshProxy().catch(()=>{});
+    }
+  },5000);
+});
+sessionReady.catch(err=>notice(err.message,true));
+</script>
+<script src="/assets/onboard.js"></script>
+<script src="/assets/codex.js"></script>
+</html>
