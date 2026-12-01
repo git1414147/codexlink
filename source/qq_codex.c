@@ -360,6 +360,7 @@ char *qq_codex_reply(const char *thread,const char *text,const qq_settings *sett
     json_object_object_add(item,"text",json_object_new_string(text));
     json_object_object_add(item,"text_elements",json_object_new_array());
     json_object_array_add(input,item);
+    computer_input_context(input,thread);
     json_object_object_add(params,"input",input);
     if (*e.turn) {
         json_object_object_add(params,"expectedTurnId",json_object_new_string(e.turn));

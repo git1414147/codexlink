@@ -58,11 +58,11 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-sidebar,.codex-chat{min-width:0;margin-bottom:0}
 .codex-sidebar label,.codex-sidebar .actions{margin-bottom:9px}
 #codex-workspace-actions{flex-wrap:nowrap;gap:6px}
-#computer-open{margin-left:auto;inline-size:6.5em;min-inline-size:6.5em;white-space:nowrap}
+#codex-workspace-actions #computer-open{margin-left:auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;text-align:center;padding-inline:0}
 #computer-actions{gap:12px;margin-block-start:16px}
 #computer-form[hidden] ~ #computer-actions #computer-start{display:none}
 #saved-wifi small{display:block}
-#saved-wifi-footer small{min-width:0;overflow-wrap:anywhere}
+#saved-wifi-footer small{font-size:11px;line-height:13px;min-width:0;overflow-wrap:anywhere}
 #saved-wifi-clear{flex:none;max-inline-size:60%}
 .usb-actions{margin-bottom:8px}
 .usb-help-link{color:#126348;padding:4px;text-decoration:underline;border:0;background:transparent}
@@ -70,7 +70,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #usb-clients{margin-top:6px}
 #usb-help-message.error{color:#9a2a20}
 .usb-help-footer{margin-top:14px;padding-top:12px;border-top:1px solid #d8e6de}
-.codex-threads{display:grid;gap:5px;max-height:52vh;overflow:auto;margin:10px 0}
+.codex-threads{display:grid;gap:5px;overflow:auto;margin:10px 0}
 .codex-thread{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;min-width:0;border:1px solid #adc5b8;border-radius:9px;background:#fff;overflow:hidden}
 .codex-thread:has(.codex-thread-title[aria-pressed=true]){border-color:#679e88;background:#d7ece0}
 .codex-thread>button{min-height:34px;border:0;border-radius:0;background:transparent}
@@ -143,7 +143,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-question .answer-option input{width:auto;margin:5px 0 0}
 .codex-question .answer-option small{display:block;font-weight:400}
 .codex-question textarea{min-height:70px}
-@media(max-width:660px){.codex-layout{grid-template-columns:1fr}.codex-threads{max-height:180px}.codex-transcript{height:45vh}}
+@media(max-width:660px){.codex-layout{grid-template-columns:1fr}.codex-transcript{height:45vh}}
 .qq-settings{width:min(480px,calc(100vw - 24px))}
 .qq-settings-heading{display:flex;align-items:center;gap:11px;margin-bottom:14px}
 .qq-settings-heading>div{min-width:0}
@@ -177,17 +177,19 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #codex-more{font-size:13px;padding:3px 8px;min-height:28px;line-height:1.3}
 .codex-thread-top{align-items:center;flex-wrap:wrap;gap:5px;border-top:1px solid #d8e6de;padding-top:8px}
 #codex-workspace-actions button,.codex-thread-top>button{box-sizing:border-box;font-size:16px;line-height:21px;height:var(--thread-control-height);padding:4px 9px;white-space:nowrap}
-.thread-filter{display:inline-flex;height:var(--thread-control-height);margin-right:auto;border:1px solid #adc5b8;border-radius:6px;overflow:hidden}
-.thread-filter label{display:block;position:relative;cursor:pointer}
+#codex-add-project,#codex-delete-project{flex:0 0 50px}
+#computer-open,#qq-bots-open{flex:0 0 90px;inline-size:90px;padding-inline:2px}
+.thread-filter{box-sizing:border-box;flex:0 0 106px;display:inline-flex;height:var(--thread-control-height);margin-right:auto;border:1px solid #adc5b8;border-radius:6px;overflow:hidden}
+.thread-filter label{flex:1;display:block;position:relative;cursor:pointer}
 .thread-filter input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
-.thread-filter span{display:flex;align-items:center;height:100%;padding:0 6px;font:400 13px/19px system-ui,sans-serif;white-space:nowrap}
+.thread-filter span{justify-content:center;padding-inline:0;display:flex;align-items:center;height:100%;font:400 13px/19px system-ui,sans-serif;white-space:nowrap}
 .thread-filter input:checked+span{background:#d7ece0;color:#164b35;font-weight:650}
 .thread-filter input:focus-visible+span{outline:2px solid #36785a;outline-offset:-2px}
-.codex-threads{margin:6px 0 0;gap:3px}
+.codex-threads{--thread-gap:3px;margin:6px 0 0;gap:var(--thread-gap);grid-auto-rows:var(--thread-control-height);max-height:calc(5 * var(--thread-control-height) + 4 * var(--thread-gap));overflow-y:auto}
 .codex-thread{height:var(--thread-control-height)}
 .codex-thread>button{min-height:0;padding-block:0}
 #codex-more{margin-top:5px}
-@media(min-width:661px){.codex-layout{grid-template-columns:minmax(276px,1fr) minmax(0,3fr)}}
+@media(min-width:661px){.codex-layout{grid-template-columns:minmax(302px,1fr) minmax(0,3fr)}}
 </style>
 <link rel="stylesheet" href="/assets/onboard.css">
 <header>
@@ -223,7 +225,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   <h2>已保存 Wi-Fi</h2>
   <ul class="file-list" id="saved-wifi">
     <li id="saved-wifi-footer">
-      <small>也可以在 2 秒内连续短按 codexlink 的实体键三次，清除已保存的 Wi-Fi 并返回热点。</small>
+      <small>2 秒内按键 3 次：清空并返回热点</small>
       <button id="saved-wifi-clear" type="button" data-admin disabled>删除所有已保存 Wi-Fi</button>
     </li>
   </ul>
@@ -646,7 +648,27 @@ function renderSavedWiFi(saved, connected, scanStatus) {
       } catch (err) { notice(err.message, true); }
       finally { remove.disabled = false; }
     };
-    row.append(remove);
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;flex:none';
+    if (network.SSID !== connected) {
+      const connect = document.createElement('button');
+      connect.type = 'button';
+      connect.setAttribute('data-admin','');
+      connect.textContent = '连接';
+      connect.onclick = async () => {
+        if (!adminView()) return;
+        connect.disabled = true;
+        try {
+          await api('wifi/connect',{SSID:network.SSID});
+          notice('正在连接 ' + network.SSID);
+          await refresh();
+        } catch (err) { notice(err.message,true); }
+        finally { connect.disabled = false; }
+      };
+      actions.append(connect);
+    }
+    actions.append(remove);
+    row.append(actions);
     return row;
   });
   if (!rows.length) rows.push(Object.assign(document.createElement('li'), {textContent:'暂无已保存的 Wi-Fi'}));

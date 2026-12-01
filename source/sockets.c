@@ -410,6 +410,7 @@ static int send_codex(struct session *s, json_object *message) {
             json_object_put(out);
             return rpc_error(s, id, -32602, "请输入消息或选择有效的聊天附件", 1);
         }
+        computer_input_context(clean,json_text(out,"threadId"));
         json_object_object_add(out, "input", clean);
         if (!strcmp(method, "turn/start")) {
             json_object_object_add(out, "approvalPolicy", json_object_new_string("never"));

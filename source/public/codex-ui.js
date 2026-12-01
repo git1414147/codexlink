@@ -93,7 +93,7 @@
   };
   function itemText(item, streamed) {
     switch (item.type) {
-      case 'userMessage': return (item.content || []).filter(part => part.type === 'text').map(part =>
+      case 'userMessage': return (item.content || []).filter(part => part.type === 'text' && !/^<codexlink_computer_context>[\s\S]*<\/codexlink_computer_context>$/.test(part.text)).map(part =>
         part.text.replace(/<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>/g,(full,body)=>{
           try {
             const data = JSON.parse(body);

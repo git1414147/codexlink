@@ -562,6 +562,28 @@ static int clear_config(void) {
     return result;
 }
 
+static int connect_saved_wifi(const char *name) {
+    pthread_mutex_lock(&update_guard);
+    json_object *current = settings_read(), *list = saved_wifi(current);
+    int result = 0;
+    for (size_t i = 0; i < json_object_array_length(list); i++) {
+        json_object *entry = json_object_array_get_idx(list,i);
+        if (strcmp(json_text(entry,"SSID"),name)) continue;
+        json_object *ordered = json_object_new_array();
+        json_object_array_add(ordered,json_object_get(entry));
+        for (size_t j = 0; j < json_object_array_length(list); j++)
+            if (j != i) json_object_array_add(ordered,json_object_get(json_object_array_get_idx(list,j)));
+        json_object *next = with_wifi(current,ordered);
+        result = save(next) == 0 ? 1 : -1;
+        json_object_put(next);
+        if (result > 0) notify(CONNECT);
+        break;
+    }
+    json_object_put(current);
+    pthread_mutex_unlock(&update_guard);
+    return result;
+}
+
 static int delete_wifi(const char *name) {
     pthread_mutex_lock(&update_guard);
     json_object *current = settings_read(), *old = saved_wifi(current);
@@ -901,17 +923,17 @@ int device_handle(struct mg_connection *conn) {
     if (!strcmp(path, "/api/scan")) { notify(SCAN); return reply(conn, 202, "application/json", "", NULL, 0); }
     if (!strcmp(path, "/api/wifi/clear"))
         return clear_config() == 0 ? reply(conn, 202, "application/json", "", NULL, 0) : failure(conn, 500, "保存失败");
-    if (strcmp(path, "/api/wifi") && strcmp(path, "/api/wifi/delete") && strcmp(path, "/api/hotspot") &&
+    if (strcmp(path, "/api/wifi") && strcmp(path, "/api/wifi/delete") && strcmp(path, "/api/wifi/connect") && strcmp(path, "/api/hotspot") &&
         strcmp(path, "/api/services/webdav") && strcmp(path, "/api/services/tunnel"))
         return failure(conn, 404, "页面不存在");
     json_object *form = request_json(conn);
     if (!form) return failure(conn, 400, "请求格式无效");
     int result;
-    if (!strcmp(path, "/api/wifi/delete")) {
+    if (!strcmp(path, "/api/wifi/delete") || !strcmp(path,"/api/wifi/connect")) {
         const char *name = json_text(form, "SSID");
-        int deleted = *name ? delete_wifi(name) : 0;
-        result = deleted > 0 ? reply(conn, 202, "application/json", "", NULL, 0) :
-            failure(conn, deleted < 0 ? 500 : 404, deleted < 0 ? "保存失败" : "找不到此 Wi-Fi");
+        int changed = !*name ? 0 : !strcmp(path,"/api/wifi/connect") ? connect_saved_wifi(name) : delete_wifi(name);
+        result = changed > 0 ? reply(conn, 202, "application/json", "", NULL, 0) :
+            failure(conn, changed < 0 ? 500 : 404, changed < 0 ? "保存失败" : "找不到此 Wi-Fi");
     } else if (!strcmp(path, "/api/services/tunnel")) result = change_tunnel(conn, form);
     else if (!strcmp(path, "/api/services/webdav")) {
         json_object *enabled;

@@ -3,6 +3,7 @@
 
 #include "civetweb.h"
 #include <json-c/json.h>
+void computer_input_context(json_object *input, const char *thread);
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>

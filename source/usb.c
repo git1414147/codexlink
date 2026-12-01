@@ -59,6 +59,48 @@ static int read_line(const char *path, char *line, size_t size) {
     return ret;
 }
 
+/* Each pairing generates a fresh public key. Match its inode so a later
+   pairing can never inherit the previous computer's platform. */
+void computer_input_context(json_object *input, const char *thread) {
+    char state[32], path[160], hint[1400];
+    struct stat current, saved;
+    if (read_line(CONTROL_ROOT "state",state,sizeof(state)) || strcmp(state,"connected")) return;
+    /* The public key is unique to a pairing. A hard link keeps its inode
+       alive across web service restarts and concurrent sends. */
+    if (!thread || !*thread || strlen(thread)>100 ||
+        thread[strspn(thread,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_")]) return;
+    snprintf(path,sizeof(path),CONTROL_ROOT "hint-%s",thread);
+    pthread_mutex_lock(&lock);
+    int fresh=0;
+    if (!stat(CONTROL_ROOT "identity.pub",&current)) {
+        if (stat(path,&saved) || saved.st_dev!=current.st_dev || saved.st_ino!=current.st_ino) {
+            unlink(path);
+            fresh=link(CONTROL_ROOT "identity.pub",path)==0;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    if (!fresh) return;
+    const char *name="系统待确认", *commands=NULL;
+    if (!stat(CONTROL_ROOT "identity.pub",&current)) {
+        for (size_t i=0;i<sizeof(systems)/sizeof(systems[0]);i++) {
+            snprintf(path,sizeof(path),CONTROL_ROOT "paired-%s.pub",systems[i].id);
+            if (stat(path,&saved) || saved.st_dev!=current.st_dev || saved.st_ino!=current.st_ino) continue;
+            name=systems[i].name;
+            if (!strcmp(systems[i].id,"windows7")) commands="仅桌面：screen FILE.jpg、click X Y、key KEY、text TEXT；无 SSH。";
+            else if (!strncmp(systems[i].id,"windows",7)) commands="桌面：screen FILE.jpg、click X Y、key KEY、text TEXT；终端：ssh [command...]。";
+            else commands="仅终端：ssh [command...]，使用该系统的 shell 命令。";
+            break;
+        }
+    }
+    snprintf(hint,sizeof(hint),"<codexlink_computer_context>当前 USB 电脑：%s。仅在用户要求操作电脑时使用，遵守本会话权限。先用 codexlink-computer status 确认仍已连接。以下子命令均以 codexlink-computer 开头。%s</codexlink_computer_context>",name,
+        commands ? commands : "先确认系统。Windows 7 仅支持 screen FILE.jpg、click X Y、key KEY、text TEXT；Windows 10/11 还支持 ssh [command...]；Linux/macOS 仅支持 ssh [command...]。");
+    json_object *part=json_object_new_object();
+    json_object_object_add(part,"type",json_object_new_string("text"));
+    json_object_object_add(part,"text",json_object_new_string(hint));
+    json_object_object_add(part,"text_elements",json_object_new_array());
+    json_object_array_add(input,part);
+}
+
 static int attribute(const char *path, const char *value) {
     int fd = open(path, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return -1;
@@ -387,6 +429,14 @@ static int computer_action(json_object *form, int interface, const char *action,
         if (control_call("start",json_text(form,"System"))) {
             *problem="无法装载控制盘。请检查是否已有配对窗口，或重新连接 USB。";
             return 409;
+        }
+        char record[160];
+        for (size_t i=0;i<sizeof(systems)/sizeof(systems[0]);i++) {
+            if (strcmp(systems[i].id,json_text(form,"System"))) continue;
+            snprintf(record,sizeof(record),CONTROL_ROOT "paired-%s.pub",systems[i].id);
+            unlink(record);
+            link(CONTROL_ROOT "identity.pub",record);
+            break;
         }
         for (size_t i=0;i<sizeof(random);i++) snprintf(computer_token+2*i,3,"%02x",random[i]);
         return 200;
