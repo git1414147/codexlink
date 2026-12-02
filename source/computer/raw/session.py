@@ -1,5 +1,6 @@
 """One explicitly approved USB session. The Unix socket is local to CodexLink."""
 import grp
+import android_adb
 import hashlib
 import hmac
 import json
@@ -19,7 +20,8 @@ SOCK = ROOT / "control.sock"
 LUN = Path("/sys/kernel/config/usb_gadget/g1/functions/mass_storage.clmedia/lun.0/file")
 PACKAGE = Path(__file__).resolve().parent
 LOCK = threading.RLock()
-SYSTEMS = {"windows7", "windows10", "windows11", "linux", "macos"}
+SYSTEMS = {"windows7", "windows10", "windows11", "linux", "macos", "android"}
+ADB_SYSTEMS = {"android-usb", "android-wifi", "android-tv-usb", "android-tv-wifi"}
 
 
 def line(stream, limit=4096):
@@ -47,6 +49,8 @@ class Session:
         self.ssh = self.job = None
         self.opening = False
         self.media = False
+        self.adb_target = ""
+        self.adb_connect = None
 
     def mark(self, state):
         self.state = state
@@ -60,14 +64,14 @@ class Session:
                 LUN.write_text("\n")
             except OSError:
                 force = LUN.parent / "forced_eject"
-                if force.exists():
+                try:
                     force.write_text("1")
-                else:
+                except OSError:
                     return
             self.media = False
             (ROOT / "media.img").unlink(missing_ok=True)
 
-    def end(self, state):
+    def end(self, state, adb_feedback=""):
         if self.ssh:
             try:
                 self.ssh.shutdown(socket.SHUT_RDWR)
@@ -79,21 +83,32 @@ class Session:
             self.job["done"].set()
             self.job = None
         self.eject()
+        if self.platform in ADB_SYSTEMS:
+            self.stop_adb_connect()
+            android_adb.stop()
+            release_host()
+            self.adb_target = ""
+        feedback = ROOT / "adb-feedback"
+        if adb_feedback:
+            feedback.write_text(adb_feedback + "\n")
+        else:
+            feedback.unlink(missing_ok=True)
+        (ROOT / "platform").unlink(missing_ok=True)
         self.ticket = self.code = self.digest = ""
         for name in ("identity","identity.pub","known_hosts","host","host.pub"):
             (ROOT/name).unlink(missing_ok=True)
         self.mark(state)
 
     def start(self, platform):
-        if platform not in SYSTEMS:
+        if platform not in SYSTEMS | ADB_SYSTEMS:
             raise ValueError("系统无效")
-        if self.state in ("connected", "setup", "checking"):
+        if self.state in ("connected", "setup", "checking", "authorizing") or android_adb.HOST.exists():
             raise ValueError("已有控制会话")
         self.end("idle")
         self.platform = platform
         self.ticket = secrets.token_hex(16)
         self.tries = 0
-        self.deadline = time.monotonic() + 300
+        self.deadline = time.monotonic() + (600 if platform.startswith("android") else 300)
         key = ROOT / "identity"
         for path in (key, ROOT / "identity.pub", ROOT / "known_hosts"):
             path.unlink(missing_ok=True)
@@ -101,6 +116,19 @@ class Session:
         import pwd
         os.chown(key, pwd.getpwnam("codex").pw_uid, grp.getgrnam("codex").gr_gid)
         key.chmod(0o600)
+        (ROOT / "platform").write_text(platform)
+        if platform in ADB_SYSTEMS:
+            android_adb.begin()
+            if platform.endswith("-usb"):
+                android_adb.switch_host()
+            self.mark("setup")
+            return
+        if platform == "android":
+            self.load_media({
+                "SETUP.APK": (PACKAGE / "SETUP.APK").read_bytes(),
+                "README.TXT": b"Install SETUP.APK and open Codex Link. Follow the on-screen instructions.\r\n",
+            }, partitioned=True)
+            return
         public = (ROOT / "identity.pub").read_text().strip()
         import base64
         host = ROOT / "host"
@@ -121,16 +149,73 @@ class Session:
                 files[name] = (PACKAGE / (platform+"-"+arch+".gz")).read_bytes()
         files["README.TXT"] = ("Windows: open SETUP.EXE. Linux/macOS: run sh ./SETUP.SH.\r\n"
                                "Approve on this computer, then enter the six digits on CodexLink.\r\n").encode()
+        self.load_media(files)
+
+    def load_media(self, files, partitioned=False):
         from_image = run_path(str(PACKAGE / "build-media.py"))["image"]
         path = ROOT / "media.img"
-        path.write_bytes(from_image(files))
+        path.write_bytes(from_image(files, partitioned=partitioned))
         LUN.write_text(str(path))
         self.media = True
         self.mark("setup")
 
+    def connect_adb(self, form):
+        if self.platform not in ADB_SYSTEMS or self.state != "setup":
+            raise ValueError("请先开始 Android ADB 连接")
+        if self.platform == "android-tv-wifi":
+            self.adb_target, self.adb_connect = android_adb.tv_connect(form)
+            self.deadline = time.monotonic() + 45
+            self.mark("authorizing")
+            return
+        if self.platform.endswith("-usb"):
+            target = android_adb.wired_target()
+        else:
+            target = android_adb.wifi_target(form)
+        if not android_adb.online(target):
+            raise ValueError("ADB 连接未就绪。请核对连接端口，并在设备上确认调试授权")
+        self.finish_adb(target)
+
+    def finish_adb(self, target):
+        android_adb.save(target)
+        self.adb_target = target
+        self.mark("connected")
+
+    def stop_adb_connect(self):
+        process = self.adb_connect
+        if process is None:
+            return
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+        self.adb_connect = None
+
+    def poll_tv(self, now):
+        try:
+            online = android_adb.online(self.adb_target)
+        except (OSError, subprocess.SubprocessError):
+            online = False
+        if online:
+            self.stop_adb_connect()
+            self.finish_adb(self.adb_target)
+            return
+        message = ""
+        process = self.adb_connect
+        if process is not None and process.poll() is not None:
+            output = process.communicate()[0].strip()
+            self.adb_connect = None
+            # ADB may report that authentication failed while the TV prompt is still open.
+            pending = (f"connected to {self.adb_target}", f"already connected to {self.adb_target}",
+                       f"failed to authenticate to {self.adb_target}")
+            if not any(line in pending for line in output.splitlines()):
+                message = "无法连接电视。请检查电视的 ADB 开关、IP 地址和端口。"
+        if now >= self.deadline:
+            message = "等待电视授权超时。请重新连接，并用遥控器确认电视上的调试提示。"
+        if message:
+            self.end("failed", adb_feedback=message)
+
     def confirm(self, code):
         if self.state != "setup" or not self.digest:
-            raise ValueError("请先在电脑端打开程序并允许连接")
+            raise ValueError("请先在受控端打开程序并允许连接")
         if len(code) != 6 or not code.isascii() or not code.isdigit():
             raise ValueError("请输入六位数字")
         want = hashlib.sha256((self.ticket+code).encode()).hexdigest()
@@ -145,6 +230,8 @@ class Session:
 
     def report(self, op, data):
         with LOCK:
+            if op == 9 and self.platform == "android" and self.state == "setup":
+                return 8, self.ticket.encode()
             if op == 10:
                 try:
                     ticket, digest = data.decode("ascii").split(" ")
@@ -152,8 +239,10 @@ class Session:
                     return 0, b""
                 if self.state not in ("setup","checking") or not hmac.compare_digest(ticket, self.ticket) or len(digest)!=64:
                     return 0, b""
+                if self.platform == "android" and self.state == "checking" and not hmac.compare_digest(digest, self.digest):
+                    return 0, b""
                 self.digest = digest
-                return (20, self.code.encode()) if self.state == "checking" else (1,b"")
+                return (20, b"" if self.platform == "android" else self.code.encode()) if self.state == "checking" else (1,b"")
             # Tag each subsequent packet with the session capability from the read-only medium.
             if len(data)<32 or not self.ticket or not hmac.compare_digest(data[:32], self.ticket.encode()):
                 return 0,b""
@@ -210,6 +299,13 @@ class Session:
             return 1,b""
 
 
+def release_host():
+    try:
+        android_adb.restore_gadget()
+    except (OSError, ValueError) as error:
+        print(f"无法恢复 USB 外设模式，将重试：{error}", flush=True)
+
+
 session = Session()
 
 
@@ -224,30 +320,41 @@ class Handler(socketserver.BaseRequestHandler):
                 peer = stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
                 import struct
                 uid = struct.unpack("3i",peer)[1]
-                if action in ("start","confirm","cancel") and uid != 0:
+                if action in ("start","confirm","cancel","adb-confirm") and uid != 0:
                     raise ValueError("需要管理员权限")
                 if action == "start":
-                    session.start(message["value"])
+                    previous = session.state
+                    try:
+                        session.start(message["value"])
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        if previous not in ("setup", "checking", "authorizing", "connected"):
+                            session.end("failed")
+                        raise
                 elif action == "confirm":
                     session.confirm(message["value"])
+                elif action == "adb-confirm":
+                    session.connect_adb(json.loads(message["value"]) if message["value"] else {})
                 elif action == "cancel":
                     session.end("idle")
                 elif action == "status":
                     reply(stream,True,session.state)
                     return
                 elif session.state != "connected":
-                    raise ValueError("电脑尚未连接")
+                    raise ValueError("受控设备尚未连接")
                 elif action == "pipe":
-                    if session.platform == "windows7" or session.ssh:
+                    if session.platform == "windows7" or session.platform.startswith("android") or session.ssh:
                         raise ValueError("终端不可用或正在使用")
                     reply(stream, True)
                     session.ssh = stream
                     session.opening = True
                 elif action == "desktop":
-                    if not session.platform.startswith("windows") or session.job:
+                    if not (session.platform.startswith("windows") or session.platform == "android") or session.job:
                         raise ValueError("屏幕不可用或正在使用")
                     request = message["value"].encode()
-                    if len(request)>470 or request.split(b" ",1)[0] not in (b"screen",b"click",b"key",b"text"):
+                    commands = (b"screen",b"click",b"key",b"text")
+                    if session.platform == "android":
+                        commands += (b"swipe",)
+                    if len(request)>470 or request.split(b" ",1)[0] not in commands:
                         raise ValueError("无效的桌面操作")
                     job = {"request":request,"sent":False,"buf":bytearray(),"done":threading.Event(),"error":""}
                     session.job = job
@@ -277,6 +384,13 @@ class Handler(socketserver.BaseRequestHandler):
 
 def begin():
     with LOCK:
+        android_adb.stop()
+        release_host()
+        if LUN.exists():
+            session.media = bool(LUN.read_text().strip())
+            session.eject()
+        (ROOT / "platform").unlink(missing_ok=True)
+        (ROOT / "adb-feedback").unlink(missing_ok=True)
         session.mark("idle")
         SOCK.unlink(missing_ok=True)
         server = socketserver.ThreadingUnixStreamServer(str(SOCK),Handler)
@@ -285,10 +399,31 @@ def begin():
         SOCK.chmod(0o660)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     def monitor():
+        misses = 0
         while True:
             time.sleep(1)
             with LOCK:
                 now = time.monotonic()
+                if session.state == "authorizing":
+                    try:
+                        session.poll_tv(now)
+                    except OSError as error:
+                        print(f"电视 ADB 连接状态更新失败：{error}", flush=True)
+                        session.end("failed")
+                    continue
+                if session.state == "connected" and session.adb_target:
+                    try:
+                        online = android_adb.online(session.adb_target)
+                    except (OSError, subprocess.SubprocessError):
+                        online = False
+                    misses = 0 if online else misses + 1
+                    if misses >= 3:
+                        session.end("failed")
+                        misses = 0
+                    continue
+                misses = 0
+                if session.state in ("idle", "failed"):
+                    release_host()
                 if (session.state in ("setup","checking") and now>session.deadline) or (
                         session.state=="connected" and now-session.last>12):
                     session.end("failed")

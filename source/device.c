@@ -380,17 +380,48 @@ static void hotspot(void) {
     } else state("error", "热点启动失败，将自动重试");
 }
 
-static void connect_wifi(void) {
+static int hotspot_empty(void) {
+    const char service[] = "fi.w1.wpa_supplicant1";
+    const char *lookup[] = {"/usr/bin/busctl", "--system", "call", service,
+        "/fi/w1/wpa_supplicant1", service, "GetInterface", "s", WLAN, NULL};
+    char output[256], path[192];
+    if (run(lookup, NULL, output, sizeof(output), 2) ||
+        sscanf(output, "o \"%191[^\"]", path) != 1 || path[0] != '/') return 0;
+    const char *stations[] = {"/usr/bin/busctl", "--system", "get-property", service,
+        path, "fi.w1.wpa_supplicant1.Interface", "Stations", NULL};
+    /* Association state includes clients that have not obtained a DHCP lease. */
+    return !run(stations, NULL, output, sizeof(output), 2) && !strcmp(output, "ao 0");
+}
+
+static int retry_hotspot_now(void) {
+    if (!hotspot_empty()) return 0;
+    pthread_mutex_lock(&guard);
+    int allowed = !stopping && !requests;
+    pthread_mutex_unlock(&guard);
+    return allowed;
+}
+
+static void connect_wifi(int retry_hotspot) {
     json_object *config = settings_read(), *saved = saved_wifi(config);
     size_t total = json_object_array_length(saved);
+    if (retry_hotspot && (!total || !retry_hotspot_now())) {
+        json_object_put(config);
+        return;
+    }
     set_connected("");
-    if (total) state("connecting", "正在尝试连接已保存的 Wi-Fi");
+    if (total && !retry_hotspot) state("connecting", "正在尝试连接已保存的 Wi-Fi");
     for (size_t i = 0; i < total; i++) {
         json_object *profile_data = json_object_array_get_idx(saved, i);
         char active[64];
         const char *up[] = {NM, "-w", "15", "connection", "up", "uuid", STA_ID, "ifname", WLAN, NULL};
-        if (!profile(0, profile_data) && !run(up, NULL, NULL, 0, 16) &&
-            inspect(active) && !strcmp(active, STA)) {
+        if (profile(0, profile_data)) continue;
+        if (retry_hotspot) {
+            /* A device can join while the saved profile is being loaded. */
+            if (!retry_hotspot_now()) break;
+            retry_hotspot = 0;
+            state("connecting", "正在尝试连接已保存的 Wi-Fi");
+        }
+        if (!run(up, NULL, NULL, 0, 16) && inspect(active) && !strcmp(active, STA)) {
             set_connected(json_text(profile_data, "SSID"));
             state("client", "已连接到 Wi-Fi");
             json_object_put(config);
@@ -399,6 +430,7 @@ static void connect_wifi(void) {
         }
     }
     json_object_put(config);
+    if (retry_hotspot) return;
     if (total) disconnect_wifi();
     hotspot();
 }
@@ -660,14 +692,15 @@ static void *network_main(void *ignored) {
         scan_cached();
     }
     else if (present && !strcmp(active, AP)) state("hotspot", "配置热点已开启");
-    else connect_wifi();
+    else connect_wifi(0);
     for (;;) {
         advertise();
         pthread_mutex_lock(&guard);
         struct timespec timeout;
-        clock_gettime(CLOCK_REALTIME, &timeout);
+        clock_gettime(CLOCK_MONOTONIC, &timeout);
         timeout.tv_sec += 10;
-        while (!requests && !stopping && pthread_cond_timedwait(&queue, &guard, &timeout) == 0) {}
+        while (!requests && !stopping &&
+               pthread_cond_clockwait(&queue, &guard, CLOCK_MONOTONIC, &timeout) == 0) {}
         unsigned pending = requests;
         requests = 0;
         int stop = stopping, hot = !strcmp(mode, "hotspot");
@@ -680,8 +713,12 @@ static void *network_main(void *ignored) {
             run(reload, NULL, NULL, 0, 4);
             if (!hot) disconnect_wifi();
         }
-        if ((pending & CONNECT) || ((pending & CLEAR) && !hot) || (!pending && !inspect(active))) connect_wifi();
-        else if ((pending & HOTSPOT) && hot) hotspot();
+        if ((pending & CONNECT) || ((pending & CLEAR) && !hot)) connect_wifi(0);
+        else if (!pending) {
+            int has_ip = inspect(active);
+            if (hot && has_ip && !strcmp(active, AP)) connect_wifi(1);
+            else if (!has_ip && (!hot || retry_hotspot_now())) connect_wifi(0);
+        } else if ((pending & HOTSPOT) && hot) hotspot();
         if (pending & SCAN) {
             pthread_mutex_lock(&guard);
             hot = !strcmp(mode, "hotspot");

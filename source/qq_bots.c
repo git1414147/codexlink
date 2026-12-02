@@ -1,6 +1,13 @@
 #define _GNU_SOURCE
 #include "qq_wire.h"
 #include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <pwd.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <errno.h>
+#include <unistd.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -20,9 +27,10 @@ typedef struct {
     qq_settings settings;
     char approval_code[13];
     unsigned approval_revision;
-    int approval_decision;
+    int approval_decision, approval_session, interrupting;
     time_t pair_expires, token_expires;
     unsigned revision;
+    struct job *head,*tail;
     int present, gateway, job, profile_busy, profile_verified;
     long long next_profile;
     char seen[16][192];
@@ -33,6 +41,7 @@ static bot bots[SLOTS];
 static pthread_mutex_t guard=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed=PTHREAD_COND_INITIALIZER;
 static int stopping, available;
+static uint64_t deletion_revision;
 static char file_path[PATH_MAX];
 
 static json_object *value(json_object *obj,const char *key) {
@@ -95,7 +104,7 @@ static const char *permission_name(enum qq_permission permission) {
     return "allow";
 }
 
-static int settings_read(qq_settings *settings, json_object *form, int legacy) {
+static int settings_read(qq_settings *settings, json_object *form) {
     const char *model = json_text(form,"model"), *effort = json_text(form,"effort");
     const char *permission = json_text(form,"permission");
     const char *efforts[] = {"none","minimal","low","medium","high","xhigh","max","ultra",NULL};
@@ -104,11 +113,11 @@ static int settings_read(qq_settings *settings, json_object *form, int legacy) {
     if (strlen(model) >= sizeof(settings->model) ||
         strspn(model,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-") != strlen(model) ||
         !effort_valid) return 0;
-    if (!legacy && (!json_object_is_type(value(form,"model"),json_type_string) ||
-                    !json_object_is_type(value(form,"effort"),json_type_string))) return 0;
+    if (!json_object_is_type(value(form,"model"),json_type_string) ||
+                    !json_object_is_type(value(form,"effort"),json_type_string)) return 0;
     if (!strcmp(permission,"deny")) settings->permission = QQ_DENY;
     else if (!strcmp(permission,"ask")) settings->permission = QQ_ASK;
-    else if (!strcmp(permission,"allow") || (legacy && !*permission)) settings->permission = QQ_ALLOW;
+    else if (!strcmp(permission,"allow")) settings->permission = QQ_ALLOW;
     else return 0;
     strcpy(settings->model,model);
     strcpy(settings->effort,effort);
@@ -144,11 +153,38 @@ static int save(void) {
     return result;
 }
 
+int qq_unbind_deleted_thread(const char *thread) {
+    if (!qq_thread_id(thread)) return 1;
+    pthread_mutex_lock(&guard);
+    deletion_revision++;
+    unsigned removed=0;
+    for (int i=0;i<SLOTS;i++) {
+        if (bots[i].present && !strcmp(bots[i].thread,thread)) {
+            bots[i].thread[0]=0;
+            bots[i].revision++;
+            removed|=1U<<i;
+        }
+    }
+    int ok=!removed || save();
+    if (ok && removed) pthread_cond_broadcast(&changed);
+    if (!ok) {
+        for (int i=0;i<SLOTS;i++) {
+            if (removed & (1U<<i)) {
+                strcpy(bots[i].thread,thread);
+                bots[i].revision--;
+            }
+        }
+        fprintf(stderr,"Cannot save QQ unbinding after Codex thread deletion\n");
+    }
+    pthread_mutex_unlock(&guard);
+    return ok;
+}
+
 static int token(const char *id,const char *secret,char *auth,size_t size,time_t *expires) {
     json_object *payload=json_object_new_object(), *response=NULL;
     string(payload,"appId",id);
     string(payload,"clientSecret",secret);
-    long status=qq_http(TOKEN_API,NULL,NULL,payload,&response);
+    long status=qq_http("POST",TOKEN_API,NULL,NULL,payload,&response);
     json_object_put(payload);
     const char *raw=json_text(response,"access_token");
     int result=0;
@@ -220,7 +256,7 @@ static void *refresh_profile(void *data) {
     char auth[4096];
     if(credentials(b,auth)) {
         json_object *user=NULL;
-        long status=qq_http(CHAT_API "/users/@me",auth,b->id,NULL,&user);
+        long status=qq_http("GET",CHAT_API "/users/@me",auth,b->id,NULL,&user);
         if(status==200) profile(b,user,1);
         if(user) json_object_put(user);
         if(status==401) {
@@ -247,46 +283,63 @@ static void schedule_profile(bot *b) {
     else b->profile_busy=0;
 }
 
-static int send_text_seq(bot *b,const char *owner,const char *msg_id,const char *message,unsigned sequence) {
+static int send_payload(bot *b,const char *owner,const char *msg_id,json_object *payload,unsigned sequence) {
     char auth[4096], url[260], id[25];
     if(!owner_valid(owner)||!*msg_id||!credentials(b,auth)) return 0;
     pthread_mutex_lock(&guard);
     strcpy(id,b->id);
     pthread_mutex_unlock(&guard);
     snprintf(url,sizeof(url),CHAT_API "/v2/users/%s/messages",owner);
-    json_object *payload=json_object_new_object();
-    string(payload,"content",message);
-    string(payload,"msg_id",msg_id);
-    json_object_object_add(payload,"msg_type",json_object_new_int(0));
-    json_object_object_add(payload,"msg_seq",json_object_new_int((int)sequence));
-    long reply=qq_http(url,auth,id,payload,NULL);
+    if (sequence<=4) {
+        string(payload,"msg_id",msg_id);
+        json_object_object_add(payload,"msg_seq",json_object_new_int((int)sequence));
+    }
+    long reply=qq_http("POST",url,auth,id,payload,NULL);
     if(reply==401) {
         pthread_mutex_lock(&guard);
         b->token_expires=0;
         pthread_mutex_unlock(&guard);
-        if(credentials(b,auth)) reply=qq_http(url,auth,id,payload,NULL);
+        if(credentials(b,auth)) reply=qq_http("POST",url,auth,id,payload,NULL);
     }
-    json_object_put(payload);
     return reply>=200&&reply<300;
+}
+
+static int send_text_seq(bot *b,const char *owner,const char *msg_id,const char *message,unsigned sequence) {
+    json_object *payload=json_object_new_object();
+    string(payload,"content",message);
+    json_object_object_add(payload,"msg_type",json_object_new_int(0));
+    int ok=send_payload(b,owner,msg_id,payload,sequence);
+    json_object_put(payload);
+    return ok;
 }
 
 static int send_text(bot *b,const char *owner,const char *msg_id,const char *message) {
     return send_text_seq(b,owner,msg_id,message,1);
 }
 
-typedef struct {
+typedef struct job {
+    struct job *next;
+    long long question_until;
+    char *response;
+    char response_id[192], original_id[192];
+    int cancelled, appended;
     bot *b;
     unsigned revision, sequence;
     qq_settings settings;
-    char msg_id[192], owner[100], thread[37];
+    char msg_id[QQ_MESSAGE_ID_SIZE], owner[100], thread[37];
+    char outbox[128];
+    int outbox_lock;
     char *message;
+    json_object *attachments;
+    json_object *ready_to_append;
+    char image_target[QQ_MESSAGE_ID_SIZE];
     const char *simple_reply;
 } job;
 
 static int job_current(void *data) {
     const job *j=data;
     pthread_mutex_lock(&guard);
-    int valid=j->b->present&&!stopping&&j->revision==j->b->revision;
+    int valid=j->b->present&&!stopping&&!j->cancelled&&!j->appended&&j->revision==j->b->revision;
     pthread_mutex_unlock(&guard);
     return valid;
 }
@@ -299,24 +352,48 @@ static void clear_approval(void *context) {
     pthread_mutex_unlock(&guard);
 }
 
-static int send_approval(void *context, const char *description) {
+static void approval_button(json_object *buttons,const char *id,const char *label,int style,const char *nonce) {
+    json_object *button=json_object_new_object(),*render=json_object_new_object();
+    json_object *action=json_tokener_parse("{\"type\":1,\"click_limit\":1,\"permission\":{\"type\":2}}");
+    char data[48];
+    snprintf(data,sizeof(data),"%s:%s",id,nonce);
+    string(button,"id",id);
+    string(render,"label",label);
+    string(render,"visited_label","已选择");
+    json_object_object_add(render,"style",json_object_new_int(style));
+    string(action,"data",data);
+    json_object_object_add(button,"render_data",render);
+    json_object_object_add(button,"action",action);
+    json_object_array_add(buttons,button);
+}
+
+static int send_approval(void *context, const char *description, int allow_session) {
     job *j = context;
     unsigned char bytes[6];
     char code[13], message[3600];
-    if (!random_data(bytes,sizeof(bytes)) || j->sequence >= 4) return 0;
+    if (!random_data(bytes,sizeof(bytes))) return 0;
     for (size_t i = 0; i < sizeof(bytes); i++) snprintf(code+i*2,3,"%02x",bytes[i]);
     pthread_mutex_lock(&guard);
     if (stopping || !j->b->present || j->revision != j->b->revision) {
         pthread_mutex_unlock(&guard);
         return 0;
     }
+    j->b->approval_session=allow_session;
     strcpy(j->b->approval_code,code);
     j->b->approval_revision = j->revision;
     j->b->approval_decision = 0;
     pthread_mutex_unlock(&guard);
-    snprintf(message,sizeof(message),"Codex 请求权限：\n%s\n\n90 秒内回复 /allow %s 允许本次，或 /deny %s 拒绝。",
-             description,code,code);
-    if (send_text_seq(j->b,j->owner,j->msg_id,message,++j->sequence)) return 1;
+    snprintf(message,sizeof(message),"Codex 请求权限（90 秒内有效）\n%s",description);
+    json_object *payload=json_tokener_parse("{\"msg_type\":2,\"markdown\":{},\"keyboard\":{\"content\":{\"rows\":[{\"buttons\":[]}]}}}");
+    string(value(payload,"markdown"),"content",message);
+    json_object *rows=value(value(value(payload,"keyboard"),"content"),"rows");
+    json_object *buttons=value(json_object_array_get_idx(rows,0),"buttons");
+    approval_button(buttons,"allow","允许一次",1,code);
+    if (allow_session) approval_button(buttons,"session","本会话允许",0,code);
+    approval_button(buttons,"deny","拒绝",2,code);
+    int ok=send_payload(j->b,j->owner,j->msg_id,payload,++j->sequence);
+    json_object_put(payload);
+    if (ok) return 1;
     clear_approval(j);
     return 0;
 }
@@ -329,23 +406,249 @@ static int read_approval(void *context) {
     return decision;
 }
 
+static void dismiss_prompt(void *context) {
+    job *j=context;
+    pthread_mutex_lock(&guard);
+    j->question_until=0;
+    free(j->response);
+    j->response=NULL;
+    pthread_mutex_unlock(&guard);
+}
+
+static int prompt_user(void *context,const char *text) {
+    job *j=context;
+    pthread_mutex_lock(&guard);
+    j->question_until=qq_monotime()+90000;
+    pthread_mutex_unlock(&guard);
+    if (job_current(j) && send_text_seq(j->b,j->owner,j->msg_id,text,++j->sequence)) return 1;
+    dismiss_prompt(j);
+    return 0;
+}
+
+static char *take_answer(void *context) {
+    job *j=context;
+    pthread_mutex_lock(&guard);
+    char *text=j->response;
+    if (text) {
+        j->response=NULL;
+        strcpy(j->msg_id,j->response_id);
+        j->sequence=0;
+    }
+    pthread_mutex_unlock(&guard);
+    return text;
+}
+
+static void progress(void *context,const char *text) {
+    job *j=context;
+    if (job_current(j)) send_text_seq(j->b,j->owner,j->msg_id,text,j->sequence<2 ? ++j->sequence : 5);
+}
+
+#define QQ_OUT_ROOT "/var/tmp/codexlink-qq-outbox"
+
+static int clear_outbox(const char *path) {
+    if (!rmdir(path) || errno==ENOENT) return 1;
+    const char *const args[]={"/bin/rm","-rf","--one-file-system","--",path,NULL};
+    return run(args,NULL,NULL,0,15)==0;
+}
+
+/* The path stays the same across QQ turns, but its contents belong to one job. */
+static const char *reply_directory(void *context) {
+    job *j=context;
+    if (j->outbox[0]) return j->outbox;
+    struct passwd *user=getpwnam("codex");
+    struct stat st;
+    if (!user || !qq_thread_id(j->thread) || (mkdir(QQ_OUT_ROOT,0711) && errno!=EEXIST) ||
+        lstat(QQ_OUT_ROOT,&st) || !S_ISDIR(st.st_mode) || st.st_uid!=0 ||
+        (st.st_mode&0022) || chmod(QQ_OUT_ROOT,0711)) return NULL;
+
+    char lock_path[128], path[sizeof(j->outbox)];
+    snprintf(lock_path,sizeof(lock_path),QQ_OUT_ROOT "/.%s.lock",j->thread);
+    snprintf(path,sizeof(path),QQ_OUT_ROOT "/%s",j->thread);
+    int fd=open(lock_path,O_CREAT|O_CLOEXEC|O_RDWR|O_NOFOLLOW,0600);
+    if (fd<0) return NULL;
+    if (flock(fd,LOCK_EX|LOCK_NB) || !clear_outbox(path) || mkdir(path,0700)) {
+        close(fd);
+        return NULL;
+    }
+    if (chown(path,user->pw_uid,user->pw_gid)) {
+        rmdir(path);
+        close(fd);
+        return NULL;
+    }
+    j->outbox_lock=fd;
+    strcpy(j->outbox,path);
+    return j->outbox;
+}
+
+/* The waiting job owns its input until Codex accepts it into the active turn. */
+static json_object *next_message(void *context,char id[QQ_MESSAGE_ID_SIZE],int allow_images) {
+    job *j=context;
+    pthread_mutex_lock(&guard);
+    job *next=j->next;
+    json_object *parts=NULL;
+    if (next && next->ready_to_append && next->revision==j->revision && j->revision==j->b->revision &&
+        !j->b->interrupting && !j->cancelled && !stopping &&
+        (!next->attachments || (allow_images && !strcmp(next->image_target,j->original_id)))) {
+        parts=json_object_get(next->ready_to_append);
+        strcpy(id,next->msg_id);
+    }
+    pthread_mutex_unlock(&guard);
+    return parts;
+}
+
+static void message_accepted(void *context,const char *id) {
+    job *j=context;
+    pthread_mutex_lock(&guard);
+    job *next=j->next;
+    if (next && !strcmp(id,next->msg_id)) {
+        next->appended=1;
+        j->next=next->next;
+        if (j->b->tail==next) j->b->tail=j;
+        strcpy(j->msg_id,id);
+        j->sequence=0;
+        pthread_cond_broadcast(&changed);
+    }
+    pthread_mutex_unlock(&guard);
+}
+
 static const struct qq_callbacks callbacks = {
-    .current = job_current, .ask = send_approval, .decision = read_approval, .clear = clear_approval
+    .current = job_current, .outbox = reply_directory, .ask = send_approval, .decision = read_approval, .clear = clear_approval,
+    .prompt=prompt_user,.answer=take_answer,.dismiss=dismiss_prompt,.progress=progress,
+    .next_message=next_message,.message_accepted=message_accepted
 };
+
+static json_object *message_parts(job *j,int *appendable) {
+    json_object *parts=json_object_new_array();
+    if (*j->message) {
+        json_object *plain=json_object_new_object();
+        string(plain,"type","text"); string(plain,"text",j->message);
+        json_object_array_add(parts,plain);
+    }
+    size_t remaining=MAX_UPLOAD;
+    size_t count=j->attachments ? json_object_array_length(j->attachments) : 0;
+    for (size_t i=0;i<count;i++) {
+        char key[NAME_MAX+34];
+        if (!job_current(j) || !qq_download_attachment(json_object_array_get_idx(j->attachments,i),
+                                                       key,sizeof(key),&remaining)) {
+            for (size_t k=0;k<json_object_array_length(parts);k++) {
+                const char *id=json_text(json_object_array_get_idx(parts,k),"id");
+                if (!*id) continue;
+                char path[PATH_MAX];
+                snprintf(path,sizeof(path),CODEX_ATTACHMENT_DIRECTORY "/%s",id);
+                unlink(path);
+                *strrchr(path,'/')=0;
+                rmdir(path);
+            }
+            json_object_put(parts);
+            return NULL;
+        }
+        if (*appendable) {
+            char path[PATH_MAX];
+            int image;
+            *appendable=codex_attachment_path(key,path,sizeof(path),&image) && image;
+        }
+        json_object *part=json_object_new_object();
+        string(part,"type","attachment"); string(part,"id",key);
+        json_object_array_add(parts,part);
+    }
+    return parts;
+}
+
+static int send_documents(job *j,const char *path,int *sent) {
+    DIR *dir=opendir(path);
+    if (!dir) return 0;
+    char auth[4096],url[260];
+    snprintf(url,sizeof(url),CHAT_API "/v2/users/%s/files",j->owner);
+    struct dirent *entry;
+    int ok=1;
+    while ((entry=readdir(dir))) {
+        if (entry->d_name[0]=='.') continue;
+        if (!job_current(j) || *sent>=3) { ok=0; break; }
+        int fd=openat(dirfd(dir),entry->d_name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+        json_object *upload=NULL;
+        if (fd>=0) {
+            if (credentials(j->b,auth)) upload=qq_upload_file(url,auth,j->b->id,entry->d_name,fd);
+            close(fd);
+        }
+        if (!upload) { ok=0; continue; }
+        json_object *payload=json_object_new_object(), *media=json_object_new_object();
+        string(media,"file_info",json_text(upload,"file_info"));
+        json_object_object_add(payload,"media",media);
+        json_object_object_add(payload,"msg_type",json_object_new_int(7));
+        if (job_current(j) && send_payload(j->b,j->owner,j->msg_id,payload,++j->sequence)) (*sent)++;
+        else ok=0;
+        json_object_put(payload);
+        json_object_put(upload);
+    }
+    closedir(dir);
+    return ok;
+}
 
 static void *handle_job(void *data) {
     job *j=data;
     char *reply=NULL;
-    if(!j->simple_reply&&job_current(j)) reply=qq_codex_reply(j->thread,j->message,&j->settings,&callbacks,j);
+    int completed=0, sent=0;
+    j->outbox_lock=-1;
+    /* Download while earlier jobs are running, but enter Codex in arrival order. */
+    int appendable=1;
+    json_object *parts=job_current(j) ? message_parts(j,&appendable) : NULL;
+    pthread_mutex_lock(&guard);
+    if (appendable) j->ready_to_append=parts;
+    while (j->b->head!=j && !j->appended) pthread_cond_wait(&changed,&guard);
+    j->ready_to_append=NULL;
+    pthread_mutex_unlock(&guard);
+    if (j->appended) goto release;
+    if (job_current(j)) {
+        if (!parts) j->simple_reply="QQ 附件下载失败或超过 64 MiB，请重新发送。";
+        else {
+            const char *message_id=j->original_id;
+            while (parts && job_current(j)) {
+                json_object *next=NULL;
+                free(reply);
+                completed=0;
+                reply=qq_codex_reply(j->thread,parts,message_id,&completed,&next,&j->settings,&callbacks,j);
+                message_id=NULL;
+                json_object_put(parts);
+                parts=next;
+            }
+        }
+    }
     if(job_current(j)) {
-        const char *text=j->simple_reply?j->simple_reply:reply?reply:"暂时无法收到 Codex 回复，请稍后重试。";
-        if(!send_text_seq(j->b,j->owner,j->msg_id,text,++j->sequence))
+        int saved=0;
+        int shared=!completed || (j->outbox[0] && qq_publish_shared_files(j->outbox,&saved));
+        int delivered=!completed || (j->outbox[0] && send_documents(j,j->outbox,&sent));
+        const char *text=j->simple_reply ? j->simple_reply : reply ? reply :
+            (sent || saved) ? "" : "暂时无法收到 Codex 回复，请稍后重试。";
+        char share_status[192]="", delivery_status[160]="", report[4096];
+        if (!shared)
+            snprintf(share_status,sizeof(share_status),"有文件未存入「文件分享 → QQ分享」（已保存 %d 个）。请检查文件大小和同名文件。\n",saved);
+        else if (saved && !*text)
+            snprintf(share_status,sizeof(share_status),"已保存 %d 个文件到「文件分享 → QQ分享」。",saved);
+        if (!delivered)
+            snprintf(delivery_status,sizeof(delivery_status),"有附件未送达（已发 %d 个）。请检查文件大小或分次发送。\n",sent);
+        if (*share_status || *delivery_status) {
+            snprintf(report,sizeof(report),"%s%s%s",share_status,delivery_status,text);
+            text=report;
+        }
+        if (*text && job_current(j) && !send_text_seq(j->b,j->owner,j->msg_id,text,++j->sequence))
             fprintf(stderr,"QQ passive response not delivered for app %s\n",j->b->id);
     }
+    if (j->outbox_lock>=0) {
+        if (!clear_outbox(j->outbox)) fprintf(stderr,"Cannot clean QQ outbox for thread %s\n",j->thread);
+        close(j->outbox_lock);
+    }
+    dismiss_prompt(j);
+release:
+    json_object_put(parts);
+    json_object_put(j->attachments);
     pthread_mutex_lock(&guard);
-    j->b->job=0;
-    j->b->approval_code[0]=0;
-    j->b->approval_decision=0;
+    if (!j->appended) {
+        j->b->head=j->next;
+        if (!j->next) j->b->tail=NULL;
+        j->b->approval_code[0]=0;
+        j->b->approval_decision=0;
+    }
+    j->b->job--;
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&guard);
     free(reply);
@@ -354,39 +657,73 @@ static void *handle_job(void *data) {
     return NULL;
 }
 
-static const char *accept_approval(bot *b, const char *owner, const char *message) {
-    int decision;
-    if (!strncmp(message,"/allow ",7)) decision = 1;
-    else if (!strncmp(message,"/deny ",6)) decision = -1;
-    else return NULL;
-    const char *code = strchr(message,' ') + 1;
-    size_t length = strcspn(code," \t\r\n");
-    if (!b->job || strcmp(b->owner,owner) || b->approval_revision != b->revision ||
-        !b->approval_code[0] || b->approval_decision || length != 12 ||
-        code[length + strspn(code+length," \t\r\n")] || !constant_equal(code,b->approval_code,12))
-        return "没有匹配的待审批请求，或审批码已失效。";
-    b->approval_decision = decision;
-    return decision > 0 ? "已收到允许决定。" : "已收到拒绝决定。";
+static void interaction(bot *b,json_object *event,const char *auth) {
+    const char *id=json_text(event,"id"), *owner=json_text(event,"user_openid");
+    if (!*owner) owner=json_text(value(event,"author"),"user_openid");
+    if (!*owner) owner=json_text(event,"member_openid");
+    if (!owner_valid(id)) return;
+    const char *data=json_text(value(value(event,"data"),"resolved"),"button_data");
+    const char *nonce=strchr(data,':');
+    int decision=0;
+    if (!strncmp(data,"allow:",6)) decision=1;
+    if (!strncmp(data,"session:",8)) decision=2;
+    if (!strncmp(data,"deny:",5)) decision=-1;
+    pthread_mutex_lock(&guard);
+    int accepted=decision && nonce && strlen(nonce+1)==12 && owner_valid(owner) &&
+        !*json_text(event,"group_openid") && b->present && b->job &&
+        !strcmp(b->owner,owner) && b->revision==b->approval_revision &&
+        !b->approval_decision && (decision!=2 || b->approval_session) &&
+        b->approval_code[0] && constant_equal(nonce+1,b->approval_code,12);
+    if (accepted) b->approval_decision=decision;
+    pthread_mutex_unlock(&guard);
+    char url[256];
+    snprintf(url,sizeof(url),CHAT_API "/interactions/%s",id);
+    json_object *body=json_object_new_object();
+    json_object_object_add(body,"code",json_object_new_int(accepted ? 0 : 1));
+    qq_http("PUT",url,auth,b->id,body,NULL);
+    json_object_put(body);
+}
+
+static void *stop_job(void *context) {
+    job *j=context;
+    int status=qq_interrupt(j->thread,job_current,j);
+    pthread_mutex_lock(&guard);
+    job *head=j->b->head;
+    if (status>=0 && head && head->revision==j->revision && !strcmp(head->original_id,j->original_id)) {
+        if (head->question_until && !status) status=2;
+        head->cancelled=1;
+        head->question_until=0;
+    }
+    pthread_mutex_unlock(&guard);
+    if (job_current(j)) send_text(j->b,j->owner,j->msg_id,status==2 ? "已停止等待回答。" : status>0 ? "已请求停止当前回合。" :
+        status==0 ? "当前没有运行中的回合。" : "未能确认停止，请检查会话状态。");
+    pthread_mutex_lock(&guard);
+    j->b->interrupting=0;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&guard);
+    free(j);
+    return NULL;
 }
 
 static void incoming(bot *b,json_object *data) {
     json_object *author=value(data,"author");
     const char *owner=json_text(author,"user_openid"),*id=json_text(data,"id"),*msg=json_text(data,"content");
     if(!owner_valid(owner)||!*id||strlen(id)>=192||json_object_get_boolean(value(author,"bot"))) return;
+    json_object *attachments=value(data,"attachments");
+    size_t count=json_object_is_type(attachments,json_type_array) ? json_object_array_length(attachments) : 0;
     const char *plain=msg+strspn(msg," \r\n\t");
     pthread_mutex_lock(&guard);
     if(!b->present||stopping) { pthread_mutex_unlock(&guard); return; }
     for(unsigned i=0;i<16;i++) if(!strcmp(b->seen[i],id)) { pthread_mutex_unlock(&guard); return; }
     strcpy(b->seen[(b->next_seen++)%16],id);
-    const char *reply = accept_approval(b,owner,plain);
-    if (reply) {
-        pthread_mutex_unlock(&guard);
-        send_text(b,owner,id,reply);
-        return;
-    }
-    if(!strncmp(plain,"/pair ",6)) {
-        const char *code=plain+6;
-        if(b->pair_expires>time(NULL)&&strlen(code)==12&&constant_equal(code,b->pair,12)) {
+    const char *reply=NULL;
+    size_t n=strcspn(plain," \r\n\t");
+    int bare=!plain[n+strspn(plain+n," \r\n\t")];
+    int stop=bare && n==5 && !strncasecmp(plain,"/stop",5);
+    if (bare && n==5 && !strncasecmp(plain,"/ping",5)) reply="pong";
+    else if (*plain=='/' && n>1 && !memchr(plain+1,'/',n-1) && !stop) reply="未知命令。可用 /ping 和 /stop。";
+    else if(bare && n==12 && !count && b->pair_expires>time(NULL) && b->pair[0] &&
+            constant_equal(plain,b->pair,12)) {
             bot before=*b;
             strcpy(b->owner,owner);
             b->pair[0]=0;
@@ -394,34 +731,68 @@ static void incoming(bot *b,json_object *data) {
             b->revision++;
             if(save()) reply="私聊已配对。请在 CodexLink 网页把这个机器人绑定到一个对话。";
             else { *b=before; reply="暂时无法保存配对。"; }
-        } else reply="配对码无效或已过期，请在网页重新获取。";
     } else if(!b->thread[0]) reply="当前没有绑定 Codex 对话，请在网页中绑定。";
     else if(!b->owner[0]||strcmp(b->owner,owner)) reply="此机器人尚未授权你的私聊，请在网页获取配对码。";
-    else if(!*plain) reply="请发送文字消息。";
+    else if(count>CODEX_ATTACHMENT_COUNT) reply="单条最多发送 8 个附件。";
+    else if(!*plain && !count) reply="请发送文字、图片或文件。";
     else if(strlen(plain)>12000) reply="消息过长，请缩短后重试。";
-    if(b->job) {
+    if (stop && !reply && !b->interrupting) {
+        job *j=calloc(1,sizeof(*j));
+        if (j) {
+            j->b=b; j->revision=b->revision;
+            if (b->head) strcpy(j->original_id,b->head->original_id);
+            strcpy(j->owner,owner); strcpy(j->thread,b->thread); strcpy(j->msg_id,id);
+            pthread_t worker;
+            if (!pthread_create(&worker,NULL,stop_job,j)) {
+                b->interrupting=1;
+                pthread_detach(worker);
+                pthread_mutex_unlock(&guard);
+                return;
+            }
+            free(j);
+        }
+        reply="暂时无法停止，请重试。";
+    } else if (stop && !reply) reply="正在请求停止。";
+    if (!stop && !reply && !count && b->head && b->head->revision==b->revision &&
+        b->head->question_until>qq_monotime() && !b->head->response) {
+        b->head->response=strdup(plain);
+        if (b->head->response) {
+            strcpy(b->head->response_id,id);
+            b->head->question_until=0;
+            pthread_mutex_unlock(&guard);
+            return;
+        }
+        reply="暂时无法保存回答，请重试。";
+    }
+    if (!reply && b->job>=5) reply="队列已满，请等一条消息处理完成后再发。";
+    if (reply) {
         pthread_mutex_unlock(&guard);
-        send_text(b,owner,id,reply?reply:"正在处理上一条消息，请稍后再发。");
+        send_text(b,owner,id,reply);
         return;
     }
     job *j=calloc(1,sizeof(*j));
-    if(!j) { pthread_mutex_unlock(&guard); return; }
-    j->b=b;
-    j->revision=b->revision;
-    j->settings=b->settings;
-    j->simple_reply=reply;
-    strcpy(j->thread,b->thread);
-    strcpy(j->owner,owner);
-    strcpy(j->msg_id,id);
-    if(!reply) {
+    if (j) {
+        j->b=b; j->revision=b->revision; j->settings=b->settings;
+        strcpy(j->original_id,id);
+        strcpy(j->thread,b->thread); strcpy(j->owner,owner); strcpy(j->msg_id,id);
         j->message=strdup(plain);
-        if(!j->message) { free(j); pthread_mutex_unlock(&guard); return; }
+        if (count) {
+            j->attachments=json_object_get(attachments);
+            if (b->head) strcpy(j->image_target,b->head->original_id);
+        }
+        pthread_t worker;
+        if (j->message && !pthread_create(&worker,NULL,handle_job,j)) {
+            if (b->tail) b->tail->next=j; else b->head=j;
+            b->tail=j;
+            b->job++;
+            pthread_detach(worker);
+            pthread_mutex_unlock(&guard);
+            return;
+        }
+        json_object_put(j->attachments); free(j->message); free(j);
     }
-    pthread_t worker;
-    b->job=1;
-    if(pthread_create(&worker,NULL,handle_job,j)==0) pthread_detach(worker);
-    else { b->job=0; free(j->message); free(j); }
     pthread_mutex_unlock(&guard);
+    send_text(b,owner,id,"暂时无法加入队列，请重试。");
 }
 
 static int opcode(qq_wire *wire,int op,json_object *body) {
@@ -458,7 +829,7 @@ static void *connect_gateway(void *data) {
             if(backoff<32)backoff*=2;
             continue;
         }
-        long result=qq_http(CHAT_API "/gateway",auth,b->id,NULL,&reply);
+        long result=qq_http("GET",CHAT_API "/gateway",auth,b->id,NULL,&reply);
         copy(gateway,sizeof(gateway),json_text(reply,"url"));
         if(reply) json_object_put(reply);
         if(result==401) {
@@ -503,7 +874,7 @@ static void *connect_gateway(void *data) {
                     string(identify,"session_id",session);
                     json_object_object_add(identify,"seq",json_object_new_int64(sequence));
                 } else {
-                    json_object_object_add(identify,"intents",json_object_new_int(1<<25));
+                    json_object_object_add(identify,"intents",json_object_new_int((1<<25)|(1<<26)));
                     json_object_object_add(identify,"shard",json_tokener_parse("[0,1]"));
                     json_object_object_add(identify,"properties",json_tokener_parse(
                         "{\"$os\":\"linux\",\"$browser\":\"CodexLink\",\"$device\":\"CodexLink\"}"));
@@ -526,6 +897,7 @@ static void *connect_gateway(void *data) {
                     backoff=2;
                     status(b,"已连接");
                 } else if(!strcmp(kind,"C2C_MESSAGE_CREATE")) incoming(b,payload);
+                else if(!strcmp(kind,"INTERACTION_CREATE")) interaction(b,payload,auth);
             }
             json_object_put(packet);
         }
@@ -551,10 +923,17 @@ static void start_gateway(bot *b) {
 
 void qq_start(void) {
     if(!state_path(file_path,sizeof(file_path),"qq-bots.json")||!qq_wire_init()) return;
-    available=1;
+    if (access(file_path,F_OK)<0) {
+        available = errno==ENOENT;
+        return;
+    }
     json_object *list=json_object_from_file(file_path);
-    if(!list) return;
-    if(!json_object_is_type(list,json_type_array)) { json_object_put(list); available=0; return; }
+    if(!json_object_is_type(list,json_type_array)) {
+        json_object_put(list);
+        fprintf(stderr,"Cannot read QQ bot configuration\n");
+        return;
+    }
+    available=1;
     pthread_mutex_lock(&guard);
     for(size_t i=0;i<json_object_array_length(list)&&i<SLOTS;i++) {
         json_object *obj=json_object_array_get_idx(list,i);
@@ -567,7 +946,7 @@ void qq_start(void) {
         const char *url=json_text(obj,"chatUrl"),*thread=json_text(obj,"threadId"),*owner=json_text(obj,"owner");
         if(link_valid(url)) strcpy(b->chat_url,url);
         if(qq_thread_id(thread)) strcpy(b->thread,thread);
-        if (!settings_read(&b->settings,obj,1)) b->settings.permission = QQ_DENY;
+        if (!settings_read(&b->settings,obj)) b->settings.permission = QQ_DENY;
         if(owner_valid(owner)) strcpy(b->owner,owner);
         b->pair_expires=(time_t)json_object_get_int64(value(obj,"pairExpires"));
         if(b->pair_expires>time(NULL)&&strlen(json_text(obj,"pair"))==12) strcpy(b->pair,json_text(obj,"pair"));
@@ -585,7 +964,7 @@ void qq_stop(void) {
     pthread_cond_broadcast(&changed);
     for(;;) {
         int wait=0;
-        for(int i=0;i<SLOTS;i++) wait|=bots[i].gateway|bots[i].job|bots[i].profile_busy;
+        for(int i=0;i<SLOTS;i++) wait|=bots[i].gateway|bots[i].job|bots[i].interrupting|bots[i].profile_busy;
         if(!wait) break;
         pthread_cond_wait(&changed,&guard);
     }
@@ -625,7 +1004,7 @@ static int add(struct mg_connection *conn,const char *id,const char *secret) {
     pthread_mutex_lock(&guard);
     if(find(id)) { pthread_mutex_unlock(&guard); return failure(conn,409,"机器人已存在"); }
     bot *slot=NULL;
-    for(int i=0;i<SLOTS;i++) if(!bots[i].present&&!bots[i].gateway&&!bots[i].job&&!bots[i].profile_busy) {slot=&bots[i];break;}
+    for(int i=0;i<SLOTS;i++) if(!bots[i].present&&!bots[i].gateway&&!bots[i].job&&!bots[i].interrupting&&!bots[i].profile_busy) {slot=&bots[i];break;}
     if(!slot) { pthread_mutex_unlock(&guard); return failure(conn,409,"机器人数量已满，请先删除不用的机器人"); }
     memset(slot,0,sizeof(*slot));
     strcpy(slot->id,id); strcpy(slot->secret,secret);
@@ -645,12 +1024,22 @@ static int change(struct mg_connection *conn,const char *operation,const char *i
     json_object *thread_field=value(form,"threadId");
     int bind=!strcmp(operation,"bind"), edit=!strcmp(operation,"settings");
     qq_settings next = {0};
-    if (edit && (!qq_thread_id(thread) || !settings_read(&next,form,0) || !qq_codex_settings_valid(&next)))
+    if (edit && (!qq_thread_id(thread) || !settings_read(&next,form) || !qq_codex_settings_valid(&next)))
         return failure(conn,400,"模型、推理强度或权限选项无效");
-    if(bind&&(!json_object_is_type(thread_field,json_type_string)||(*thread&&
-       (!qq_thread_id(thread)||!qq_thread_exists(thread)))))
-        return failure(conn,400,"找不到该 Codex 对话");
+    uint64_t validated_revision=0;
+    if (bind) {
+        pthread_mutex_lock(&guard);
+        validated_revision=deletion_revision;
+        pthread_mutex_unlock(&guard);
+        if (!json_object_is_type(thread_field,json_type_string) || (*thread &&
+            (!qq_thread_id(thread) || !qq_thread_exists(thread))))
+            return failure(conn,400,"找不到该 Codex 对话");
+    }
     pthread_mutex_lock(&guard);
+    if (bind && *thread && validated_revision!=deletion_revision) {
+        pthread_mutex_unlock(&guard);
+        return failure(conn,409,"对话列表已更新，请刷新后重试");
+    }
     bot *b=find(id);
     if(!b) { pthread_mutex_unlock(&guard); return failure(conn,404,"未找到机器人"); }
     bot before=*b;
@@ -726,7 +1115,7 @@ static int open_chat(struct mg_connection *conn,const char *id) {
         if(!*auth && !token(id,secret,auth,sizeof(auth),&expires))
             return failure(conn,503,"无法取得 QQ 授权，请检查机器人凭据或网络");
         json_object *body=json_object_new_object(), *reply=NULL;
-        long status=qq_http(CHAT_API "/v2/generate_url_link",auth,id,body,&reply);
+        long status=qq_http("POST",CHAT_API "/v2/generate_url_link",auth,id,body,&reply);
         json_object_put(body);
         const char *link=json_text(value(reply,"data"),"url");
         if(status==200 && link_valid(link))strcpy(url,link);

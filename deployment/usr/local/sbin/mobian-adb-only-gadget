@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd /sys/kernel/config/usb_gadget/g1
+udc=$(cat UDC)
+if [ -n "$udc" ]; then
+    printf '\n' > UDC
+fi
+printf '0\n' > os_desc/use
+rm -f configs/c1.1/rndis.1
+if [ -n "$udc" ]; then
+    printf '%s\n' "$udc" > UDC
+fi

@@ -1,0 +1,13 @@
+[Unit]
+Description=CodexLink browser SSH backend
+After=network.target
+ConditionPathExists=/etc/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+ExecStart=/usr/sbin/sshd -D -e -f /dev/null -p 2222 -h /etc/ssh/ssh_host_ed25519_key -o ListenAddress=127.0.0.1 -o PermitRootLogin=no -o PasswordAuthentication=yes -o ChallengeResponseAuthentication=no -o UsePAM=yes -o DisableForwarding=yes -o AllowGroups=sudo
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

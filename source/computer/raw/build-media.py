@@ -11,7 +11,7 @@ FAT_SECTORS = 32
 ROOT_ENTRIES = 128
 
 
-def image(files):
+def image(files, partitioned=False):
     # Keep the independent driver-setup images untouched. This copy is for computer control.
     if "SETUP.EXE" in files:
         files = dict(files)
@@ -50,6 +50,14 @@ def image(files):
         disk[location : location + len(content)] = content
         cluster += count
     disk[(1 + fat_sectors) * SECTOR : root] = fat
-    return disk
+    if not partitioned:
+        return disk
+    start_sector = 2048
+    struct.pack_into("<I", disk, 28, start_sector)
+    mbr = bytearray(start_sector * SECTOR)
+    struct.pack_into("<B3sB3sII", mbr, 446, 0, b"\xfe\xff\xff", 0x0E,
+                     b"\xfe\xff\xff", start_sector, sectors)
+    mbr[510:512] = b"\x55\xaa"
+    return mbr + disk
 
 

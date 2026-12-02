@@ -4,8 +4,6 @@
 #codex-panel.cl-locked[hidden]{display:none!important}
 .cl-login{box-sizing:border-box;min-height:max(380px,calc(100dvh - var(--cl-top,150px) - 20px));display:grid;place-items:center;padding:clamp(20px,5vw,60px);border:1px solid #c7d8cd;border-radius:16px;background:linear-gradient(145deg,#f0f7f2,#fff 68%);color:#193a2a}
 .cl-network-link{display:inline-block;margin-top:16px;font-size:13px;color:#246447;text-underline-offset:3px}
-.cl-login:not(.cl-checking) .cl-check-title{display:none}
-.cl-checking .cl-login-inner>:not(.cl-terminal-icon):not(.cl-description):not(.cl-check-title){display:none!important}
 .cl-login-inner{width:min(100%,430px)}
 .cl-terminal-icon{display:grid;place-content:center;width:46px;height:46px;border-radius:12px;background:#175b42;color:white;font:700 25px/1 monospace;letter-spacing:-2px}
 .cl-login h2{margin:18px 0 6px;font-size:clamp(24px,4vw,33px);line-height:1.2}
@@ -32,15 +30,3 @@
 .cl-route-row .cl-route{flex:1;min-width:0;border:0;border-radius:0;background:transparent}
 .cl-route-grip{flex:0 0 44px;min-height:44px;padding:0;border:0;border-left:1px solid #bad4c1;border-radius:0;background:transparent;color:#38634b;cursor:grab;touch-action:none;user-select:none}
 .cl-route-grip:focus-visible,.cl-route:focus-visible{outline-offset:-3px}.cl-dragging{outline:2px solid #32764e;outline-offset:-2px}.cl-dragging .cl-route-grip{cursor:grabbing}
-.cl-dialog .cl-dialog-heading{display:flex;align-items:center;gap:12px;padding-bottom:6px}
-.cl-dialog-heading h2{margin:0}
-#cl-latency-test{margin-left:auto;padding:5px 9px;white-space:nowrap}
-.cl-routes{position:relative}
-.cl-route-name{min-width:0;overflow-wrap:anywhere}
-.cl-route-latency{flex:none;color:#52675b;font-size:12px;font-weight:400;white-space:nowrap}
-.cl-route-latency[data-status=ok]{color:#176347}
-.cl-route-latency[data-status=timeout],.cl-route-latency[data-status=unreachable]{color:#9a4638}
-.cl-route-metrics{flex:none;display:grid;justify-items:end;gap:1px;line-height:1.25}
-.cl-route-codex{font-size:12px;color:#52675b;white-space:nowrap}
-.cl-route-codex[data-status=denied]{font-weight:600;color:#963e33}
-.cl-route-row.cl-dragging{position:relative;z-index:1;box-shadow:0 4px 10px #234c3730}

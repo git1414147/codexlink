@@ -1,0 +1,23 @@
+[Unit]
+Description=Mihomo local subscription proxy
+After=network.target
+
+[Service]
+Type=exec
+User=mihomo
+Group=mihomo
+StateDirectory=mihomo
+StateDirectoryMode=0700
+RuntimeDirectory=mihomo
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/mihomo -d /var/lib/mihomo -f /etc/mihomo/config.yaml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

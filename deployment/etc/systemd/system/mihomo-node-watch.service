@@ -1,0 +1,15 @@
+[Unit]
+Description=Check and fail over the Codex Mihomo node
+After=mihomo.service mihomo-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mihomo-node-watch
+UMask=0077
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home/codex/.codex/logs_2.sqlite -/home/codex/.codex/logs_2.sqlite-wal -/home/codex/.codex/logs_2.sqlite-shm
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/mihomo-gateway
+TimeoutStartSec=6min30s

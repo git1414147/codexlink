@@ -1,0 +1,15 @@
+[Unit]
+Description=Detect upstream Internet and switch local Mihomo mode
+After=NetworkManager.service mihomo.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mihomo-gateway-watch
+StateDirectory=mihomo-gateway
+StateDirectoryMode=0755
+UMask=0077
+TimeoutStartSec=28
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

@@ -185,6 +185,8 @@ static int receive_codex_message(struct session *s, const char *data, size_t len
     const char *method = json_text(obj, "method");
     json_object *id = value(obj, "id"), *params = value(obj, "params");
     int result = 0;
+    if (id && !*method) computer_context_result(s,json_object_to_json_string_ext(id,JSON_C_TO_STRING_PLAIN),
+        value(obj,"result") && !value(obj,"error"));
     if (id && *method) {
         json_object *questions = value(params, "questions");
         if (!strcmp(method, "item/tool/requestUserInput") && json_object_is_type(questions, json_type_array) &&
@@ -204,6 +206,8 @@ static int receive_codex_message(struct session *s, const char *data, size_t len
             json_object_put(obj);
             return result;
         }
+    } else if (!strcmp(method, "thread/deleted")) {
+        qq_unbind_deleted_thread(json_text(params,"threadId"));
     } else if (!strcmp(method, "serverRequest/resolved")) {
         json_object *request = value(params, "requestId");
         if (request) {
@@ -310,7 +314,7 @@ static int codex_answer(struct session *s, json_object *id, json_object *params)
     return forward_json(s, reply, 1);
 }
 
-static json_object *codex_input(json_object *input) {
+json_object *codex_input(json_object *input) {
     if (!json_object_is_type(input, json_type_array)) return NULL;
     size_t count = json_object_array_length(input);
     if (!count || count > CODEX_ATTACHMENT_COUNT + 1) return NULL;
@@ -375,6 +379,18 @@ static int send_codex(struct session *s, json_object *message) {
     if ((!strcmp(method, "thread/delete") || !strcmp(method, "project/delete")) &&
         (!json_object_is_type(confirmed, json_type_boolean) || !json_object_get_boolean(confirmed)))
         return rpc_error(s, id, -32602, "需要确认删除", 1);
+    if (!strcmp(method,"thread/delete")) {
+        const char *thread=json_text(params,"threadId");
+        if (!*thread) return rpc_error(s,id,-32602,"缺少对话编号",1);
+        /* Finish the binding update even if the browser disconnects during deletion. */
+        json_object *deleted=codex_delete_thread(thread);
+        if (!deleted) return rpc_error(s,id,-32000,"未能确认对话是否已删除",1);
+        json_object_object_add(deleted,"id",json_object_get(id));
+        json_object *result=value(deleted,"result");
+        if (!value(deleted,"error") && json_object_is_type(result,json_type_object) && !qq_unbind_deleted_thread(thread))
+            json_object_object_add(result,"qqUnbindFailed",json_object_new_boolean(1));
+        return forward_json(s,deleted,1);
+    }
     json_object *out = json_object_new_object();
     if (!strcmp(method, "initialize")) {
         json_object_object_add(out, "clientInfo", json_tokener_parse("{\"name\":\"codexlink\",\"title\":\"CodexLink\",\"version\":\"1.0\"}"));
@@ -410,11 +426,22 @@ static int send_codex(struct session *s, json_object *message) {
             json_object_put(out);
             return rpc_error(s, id, -32602, "请输入消息或选择有效的聊天附件", 1);
         }
-        computer_input_context(clean,json_text(out,"threadId"));
+        if (computer_input_context(clean,json_text(out,"threadId"),s,
+                                  json_object_to_json_string_ext(id,JSON_C_TO_STRING_PLAIN))<0) {
+            json_object_put(clean);
+            json_object_put(out);
+            return rpc_error(s,id,-32000,"电脑控制提示尚未确认，请稍后重试",1);
+        }
         json_object_object_add(out, "input", clean);
         if (!strcmp(method, "turn/start")) {
             json_object_object_add(out, "approvalPolicy", json_object_new_string("never"));
             json_object_object_add(out, "sandboxPolicy", json_tokener_parse("{\"type\":\"dangerFullAccess\"}"));
+        } else {
+            json_object *marker = json_object_new_object();
+            json_object_object_add(marker, "type", json_object_new_string("text"));
+            json_object_object_add(marker, "text", json_object_new_string("<codexlink_append/>"));
+            json_object_object_add(marker, "text_elements", json_object_new_array());
+            json_object_array_add(clean, marker);
         }
     }
     json_object *packet = json_object_new_object();
@@ -577,6 +604,7 @@ static void closed(const struct mg_connection *conn, void *tag) {
     pthread_mutex_lock(&limits);
     used[s->kind]--;
     pthread_mutex_unlock(&limits);
+    computer_context_result(s,NULL,0);
     pthread_mutex_destroy(&s->lock);
     json_object_put(s->questions);
     free(s);

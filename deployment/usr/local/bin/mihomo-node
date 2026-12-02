@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+import http.client
+import json
+import socket
+import sys
+from pathlib import Path
+
+class Controller(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect("/run/mihomo/controller.sock")
+
+def request(method, path, data=None):
+    conn = Controller("localhost", timeout=8)
+    try:
+        payload = json.dumps(data, ensure_ascii=False).encode() if data is not None else None
+        conn.request(method, path, payload, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        body = response.read()
+        if response.status not in (200, 204):
+            raise RuntimeError("controller returned HTTP " + str(response.status))
+        return json.loads(body) if body else None
+    finally:
+        conn.close()
+
+def main(args):
+    action = args[0] if args else "list"
+    if action == "refresh" and len(args) == 1:
+        request("PUT", "/providers/proxies/subscription")
+        print("Subscription refreshed.")
+        return
+    group = request("GET", "/proxies/Nodes")
+    if action == "list" and len(args) <= 1:
+        for index, name in enumerate(group["all"], 1):
+            mark = "*" if name == group["now"] else " "
+            print(f"{mark} {index:2d}  {name}")
+    elif action == "use" and len(args) == 2 and args[1].isdigit() and 1 <= int(args[1]) <= len(group["all"]):
+        request("PUT", "/proxies/Nodes", {"name": group["all"][int(args[1])-1]})
+        print("Node selected.")
+    elif action == "status" and len(args) == 1:
+        print(f'Nodes: {len(group["all"])}; active selection: {"yes" if group.get("now") else "no"}')
+    elif action == "initialize" and len(args) == 2:
+        node = Path(args[1]).read_text(encoding="utf-8")
+        if node not in group["all"]:
+            raise RuntimeError("Clash selected node is missing from subscription cache")
+        request("PUT", "/proxies/Nodes", {"name": node})
+        if request("GET", "/proxies/Nodes")["now"] != node:
+            raise RuntimeError("selection verification failed")
+        print("Selected node matches the Windows Clash fallback.")
+    else:
+        raise RuntimeError("usage: mihomo-node [list | status | use INDEX | refresh]")
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, RuntimeError, ValueError, KeyError) as err:
+        if isinstance(err, PermissionError):
+            print("Run mihomo-node with sudo.", file=sys.stderr)
+        else:
+            print(f"mihomo-node: {err}", file=sys.stderr)
+        sys.exit(1)

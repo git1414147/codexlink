@@ -18,7 +18,10 @@ UPSTREAM = "https://chatgpt.com/backend-api/codex/models"
 CODEX_LOG = Path("/home/codex/.codex/logs_2.sqlite")
 RETRY_TARGET = "codex_core::responses_retry"
 SAMPLE_TARGET = "codex_core::session::turn"
-STREAM_FAILURE = re.compile(r"\bturn_id=([0-9a-f-]{36})\b[^\n]*\bretries=(\d+)\b[^\n]*sampling_error=stream disconnected before completion:", re.I)
+TURN_ID = re.compile(r"\bturn_id=([0-9a-f-]{36})\b", re.I)
+STREAM_FAILURE = re.compile(
+    r"sampling_error=(?:stream disconnected before completion:|request timed out\b)"
+    r"|stream connection failed; waiting to retry\b.*\berror=Connection failed:", re.I)
 
 
 def read(name):
@@ -89,30 +92,8 @@ def group():
     return entry.get("now", ""), [item for item in entry.get("all", []) if isinstance(item, str)]
 
 
-def reconnect_old_routes(previous, stream_after=None):
-    try:
-        code, data = control("GET", "/connections")
-        if code != 200:
-            return
-        for connection in data.get("connections") or []:
-            chain = connection.get("chains") or []
-            identifier = connection.get("id")
-            if "Nodes" not in chain or previous not in chain or not isinstance(identifier, str):
-                continue
-            if stream_after is not None:
-                host = connection.get("metadata", {}).get("host", "").lower()
-                if host != "chatgpt.com" and not host.endswith(".chatgpt.com"):
-                    continue
-                start = connection.get("start", "")
-                if not start.endswith("Z") or start[:19] < stream_after:
-                    continue
-            control("DELETE", "/connections/" + quote(identifier, safe=""))
-    except (OSError, ValueError, http.client.HTTPException):
-        pass
-
-
 def recent_stream_failure(now, selected_at, handled_at):
-    start = max(now - 210, selected_at)
+    start = max(now - 90, selected_at + 1, handled_at + 1)
     try:
         with closing(sqlite3.connect(CODEX_LOG.as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
             rows = db.execute(
@@ -124,22 +105,16 @@ def recent_stream_failure(now, selected_at, handled_at):
     most_recent = {}
     sampled = set()
     for stamp, target, text in rows:
-        if not text:
+        match = TURN_ID.search(text or "")
+        if not match:
             continue
+        turn = match[1]
         if target == SAMPLE_TARGET and "post sampling token usage" in text:
-            match = re.search(r"\bturn_id=([0-9a-f-]{36})\b", text)
-            if match:
-                sampled.add(match[1])
-            continue
-        if target != RETRY_TARGET:
-            continue
-        match = STREAM_FAILURE.search(text)
-        if not match or match[1] in sampled:
-            continue
-        retry = int(match[2])
-        newest, newest_retry = most_recent.setdefault(match[1], (stamp, retry))
-        if newest_retry > retry and newest > handled_at and newest >= now - 45:
-            return newest
+            sampled.add(turn)
+        elif target == RETRY_TARGET and turn not in sampled and STREAM_FAILURE.search(text):
+            if turn in most_recent:
+                return most_recent[turn]
+            most_recent[turn] = stamp
     return None
 
 
@@ -170,22 +145,27 @@ def check():
     same = previous.get("node") == current
     selected_at = previous.get("selectedAt", now) if same else now
     handled_at = previous.get("streamHandledAt", 0)
-    fault = recent_stream_failure(now, selected_at, handled_at) if same and now - handled_at >= 180 else None
-    if same and not fault and previous.get("state") in ("ok", "abnormal", "unavailable") and not due(previous, now):
+    resuming = same and previous.get("state") == "checking" and "scanFaultAt" in previous
+    fault = None
+    if resuming:
+        fault = previous["scanFaultAt"]
+    elif same:
+        fault = recent_stream_failure(now, selected_at, handled_at)
+    if same and not fault and previous.get("state") == "ok" and not due(previous, now):
         return
-    candidates = [name for name in choices if name not in ("REJECT","DIRECT")]
-    if fault and current in candidates:
-        candidates.remove(current)
-        candidates.append(current)
+    candidates = [name for name in choices if name not in ("REJECT", "DIRECT")]
     if not candidates:
         status("abnormal", node=current, total=0)
         return
+    if current in candidates:
+        start = candidates.index(current) + bool(fault)
+        candidates = candidates[start:] + candidates[:start]
     order = hash_order(candidates)
     control_failed = False
     visited = 0
-    if previous.get("state") == "checking" and previous.get("node") == current and previous.get("order") == order:
+    if resuming and previous.get("order") == order:
         visited = min(max(int(previous.get("visited", 0)), 0), len(candidates))
-        control_failed |= previous.get("controlFailed") is True
+        control_failed = previous.get("controlFailed") is True
     deadline = time.monotonic() + 320
     for i in range(visited, len(candidates)):
         mode = context()
@@ -198,8 +178,9 @@ def check():
             return
         candidate = candidates[i]
         if i or candidate != current or previous.get("state") != "ok":
-            status("checking", node=current, visited=i, total=len(candidates), order=order, controlFailed=control_failed,
-                   selectedAt=selected_at, streamHandledAt=handled_at)
+            status("checking", node=current, visited=i, total=len(candidates), order=order,
+                   controlFailed=control_failed, selectedAt=selected_at, streamHandledAt=handled_at,
+                   scanFaultAt=fault)
         if time.monotonic() + 6 > deadline:
             return
         tested = probe(candidate)
@@ -210,18 +191,10 @@ def check():
             status("pending")
             return
         if candidate != current:
-            if fault and not recent_stream_failure(int(time.time()), selected_at, handled_at):
-                status("pending", node=current, selectedAt=selected_at, streamHandledAt=handled_at)
-                return
             code, _ = control("PUT", "/proxies/Nodes", {"name": candidate})
             if code != 204 or group()[0] != candidate:
                 status("unavailable", node=current)
                 return
-            if fault:
-                cutoff = datetime.datetime.fromtimestamp(fault - 2, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-                reconnect_old_routes(current, cutoff)
-            else:
-                reconnect_old_routes(current)
             selected_at = int(time.time())
             print("Mihomo switched to a working Codex node", flush=True)
         status("ok", node=candidate, latencyMs=tested,

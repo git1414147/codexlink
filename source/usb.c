@@ -3,12 +3,16 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits.h>
 #include <net/if.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -35,6 +39,7 @@ static const struct { const char *id, *name, *compat_image; enum usb_mode target
     {"macos", "macOS", NULL, USB_ECM}
 };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t tv_scan_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_t worker;
 static int started, stopping;
@@ -59,46 +64,96 @@ static int read_line(const char *path, char *line, size_t size) {
     return ret;
 }
 
-/* Each pairing generates a fresh public key. Match its inode so a later
-   pairing can never inherit the previous computer's platform. */
-void computer_input_context(json_object *input, const char *thread) {
+/* Reservations are process-local. Only acknowledged hints survive restart. */
+struct pending_hint {
+    struct pending_hint *next;
+    const void *owner;
+    char *id;
+    char thread[101];
+};
+static struct pending_hint *hints;
+static pthread_mutex_t hint_lock=PTHREAD_MUTEX_INITIALIZER;
+
+void computer_context_result(const void *owner, const char *id, int accepted) {
+    pthread_mutex_lock(&hint_lock);
+    struct pending_hint **slot=&hints;
+    while (*slot) {
+        struct pending_hint *h=*slot;
+        if (h->owner!=owner || (id && strcmp(id,h->id))) { slot=&h->next; continue; }
+        char pending[160], confirmed[160];
+        snprintf(pending,sizeof(pending),CONTROL_ROOT "pending-%s",h->thread);
+        snprintf(confirmed,sizeof(confirmed),CONTROL_ROOT "hint-%s",h->thread);
+        if (accepted) rename(pending,confirmed);
+        unlink(pending);
+        *slot=h->next;
+        free(h->id);
+        free(h);
+        if (id) break;
+    }
+    pthread_mutex_unlock(&hint_lock);
+}
+
+int computer_input_context(json_object *input,const char *thread,const void *owner,const char *id) {
     char state[32], path[160], hint[1400];
     struct stat current, saved;
-    if (read_line(CONTROL_ROOT "state",state,sizeof(state)) || strcmp(state,"connected")) return;
-    /* The public key is unique to a pairing. A hard link keeps its inode
-       alive across web service restarts and concurrent sends. */
+    if (read_line(CONTROL_ROOT "state",state,sizeof(state)) || strcmp(state,"connected")) return 0;
     if (!thread || !*thread || strlen(thread)>100 ||
-        thread[strspn(thread,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_")]) return;
+        thread[strspn(thread,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_")]) return 0;
+    int result=-1;
+    pthread_mutex_lock(&hint_lock);
     snprintf(path,sizeof(path),CONTROL_ROOT "hint-%s",thread);
-    pthread_mutex_lock(&lock);
-    int fresh=0;
-    if (!stat(CONTROL_ROOT "identity.pub",&current)) {
-        if (stat(path,&saved) || saved.st_dev!=current.st_dev || saved.st_ino!=current.st_ino) {
-            unlink(path);
-            fresh=link(CONTROL_ROOT "identity.pub",path)==0;
-        }
+    if (stat(CONTROL_ROOT "identity.pub",&current)) goto done;
+    if (!stat(path,&saved) && saved.st_dev==current.st_dev && saved.st_ino==current.st_ino) {
+        result=0;
+        goto done;
     }
-    pthread_mutex_unlock(&lock);
-    if (!fresh) return;
-    const char *name="系统待确认", *commands=NULL;
-    if (!stat(CONTROL_ROOT "identity.pub",&current)) {
-        for (size_t i=0;i<sizeof(systems)/sizeof(systems[0]);i++) {
-            snprintf(path,sizeof(path),CONTROL_ROOT "paired-%s.pub",systems[i].id);
-            if (stat(path,&saved) || saved.st_dev!=current.st_dev || saved.st_ino!=current.st_ino) continue;
-            name=systems[i].name;
-            if (!strcmp(systems[i].id,"windows7")) commands="仅桌面：screen FILE.jpg、click X Y、key KEY、text TEXT；无 SSH。";
-            else if (!strncmp(systems[i].id,"windows",7)) commands="桌面：screen FILE.jpg、click X Y、key KEY、text TEXT；终端：ssh [command...]。";
-            else commands="仅终端：ssh [command...]，使用该系统的 shell 命令。";
-            break;
-        }
+    for (struct pending_hint *h=hints; h; h=h->next)
+        if (!strcmp(h->thread,thread) || (h->owner==owner && !strcmp(h->id,id))) goto done;
+    struct pending_hint *h=calloc(1,sizeof(*h));
+    if (!h) goto done;
+    h->id=strdup(id);
+    snprintf(path,sizeof(path),CONTROL_ROOT "pending-%s",thread);
+    unlink(path);
+    if (!h->id || link(CONTROL_ROOT "identity.pub",path) || stat(path,&current)) {
+        free(h->id); free(h); goto done;
     }
-    snprintf(hint,sizeof(hint),"<codexlink_computer_context>当前 USB 电脑：%s。仅在用户要求操作电脑时使用，遵守本会话权限。先用 codexlink-computer status 确认仍已连接。以下子命令均以 codexlink-computer 开头。%s</codexlink_computer_context>",name,
-        commands ? commands : "先确认系统。Windows 7 仅支持 screen FILE.jpg、click X Y、key KEY、text TEXT；Windows 10/11 还支持 ssh [command...]；Linux/macOS 仅支持 ssh [command...]。");
+    strcpy(h->thread,thread);
+    h->owner=owner;
+    h->next=hints;
+    hints=h;
+    static const struct {
+        const char *id, *name, *commands;
+    } profiles[] = {
+        {"windows7", "Windows 7", "使用 Win32 桌面。screen FILE.jpg、click X Y、key KEY、text TEXT。"},
+        {"windows10", "Windows 10", "使用 Windows 10 桌面截图和输入（screen FILE.jpg、click X Y、key KEY、text TEXT）。当前用户的 Windows 命令用 ssh [command...]。"},
+        {"windows11", "Windows 11", "使用 Windows 11 桌面截图和输入（screen FILE.jpg、click X Y、key KEY、text TEXT）。优先通过 ssh [command...] 查询系统和执行当前用户的命令。"},
+        {"linux", "Linux", "使用 ssh [command...] 执行受控端当前用户的 Linux shell 命令。"},
+        {"macos", "macOS", "使用 ssh [command...] 执行受控端当前用户的 macOS shell 命令，采用 macOS 自带工具的语法。"},
+        {"android", "Android 手机（USB 无障碍）", "先用 screen FILE.jpg 截图，按原始像素使用 click X Y、swipe X1 Y1 X2 Y2 [MS]。key BACK/HOME/RECENTS/ENTER 和 text 可操作当前界面。用户要开启 ADB 时，可引导到关于手机、版本号、开发者选项并由用户确认授权。此模式没有 ADB shell。"},
+        {"android-usb", "Android 手机（有线 ADB）", "使用 adb shell 和 adb 子命令。界面操作使用 screen FILE.png、click X Y、swipe X1 Y1 X2 Y2 [MS]、key KEY、text TEXT。按截图原始像素和当前屏幕方向操作。"},
+        {"android-wifi", "Android 手机（无线 ADB）", "通过当前配对的无线调试连接使用 adb shell 和 adb 子命令。界面操作使用 screen FILE.png、click X Y、swipe X1 Y1 X2 Y2 [MS]、key KEY、text TEXT。连接端口变化后由用户重新连接。"},
+        {"android-tv-usb", "Android TV（有线 ADB）", "优先使用遥控器式导航 key UP/DOWN/LEFT/RIGHT/OK/BACK/HOME，并用 screen FILE.png 确认焦点。用 adb shell 查询或执行电视系统命令。电视界面可能只响应方向键。"},
+        {"android-tv-wifi", "Android TV（无线 ADB）", "使用当前授权的电视网络调试连接。优先使用遥控器式导航 key UP/DOWN/LEFT/RIGHT/OK/BACK/HOME，并用 screen FILE.png 确认焦点。电视系统命令使用 adb shell。断开后请用户在页面重新连接，并在电视上确认调试授权。"},
+    };
+    char platform[32] = "";
+    read_line(CONTROL_ROOT "platform",platform,sizeof(platform));
+    const char *name="系统待确认", *commands="先确认设备系统和模式。";
+    for (size_t i=0;i<sizeof(profiles)/sizeof(profiles[0]);i++) {
+        if (strcmp(platform,profiles[i].id)) continue;
+        name=profiles[i].name;
+        commands=profiles[i].commands;
+        break;
+    }
+    snprintf(hint,sizeof(hint),"<codexlink_computer_context>当前受控设备为%s。仅在用户要求操作该设备时使用，遵守当前授权。先用 codexlink-computer status 确认仍已连接。以下子命令均以 codexlink-computer 开头。%s</codexlink_computer_context>",name,commands);
     json_object *part=json_object_new_object();
     json_object_object_add(part,"type",json_object_new_string("text"));
     json_object_object_add(part,"text",json_object_new_string(hint));
     json_object_object_add(part,"text_elements",json_object_new_array());
     json_object_array_add(input,part);
+    result=1;
+done:
+    pthread_mutex_unlock(&hint_lock);
+    return result;
 }
 
 static int attribute(const char *path, const char *value) {
@@ -262,6 +317,7 @@ static int configure(enum usb_mode mode, const char *image) {
 
 static void ensure_bound(void) {
     char udc[64];
+    if (!access(CONTROL_ROOT "android-host", F_OK)) return;
     if (!read_line(GADGET "UDC",udc,sizeof(udc)) && !*udc && !ensure_adb_link())
         (void)attribute(GADGET "UDC","ci_hdrc.0");
 }
@@ -340,7 +396,7 @@ static void *restore_worker(void *unused) {
         else if (!strcmp(contents,"off-rndis")) preferred = USB_RNDIS;
     }
     if (wanted) preferred = wanted;
-    if (apply(wanted,NULL))
+    if (access(CONTROL_ROOT "android-host",F_OK) && apply(wanted,NULL))
         fprintf(stderr,"Could not restore CodexLink USB mode\n");
     ensure_bound();
     while (!stopping) {
@@ -419,34 +475,149 @@ static json_object *usb_clients(int link_up) {
     return clients;
 }
 
-static int computer_action(json_object *form, int interface, const char *action, const char **problem) {
+static void tv_scan_batch(const char *interface, uint32_t own, uint32_t first, uint32_t last,
+        json_object *addresses) {
+    struct pollfd waiting[32];
+    struct in_addr targets[32];
+    nfds_t count = 0;
+    for (uint32_t ip = first; ip < last; ip++) {
+        if (ip == own) continue;
+        int fd = socket(AF_INET,SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,0);
+        if (fd < 0) continue;
+        struct sockaddr_in target = {.sin_family=AF_INET,.sin_port=htons(5555),.sin_addr={htonl(ip)}};
+        if (setsockopt(fd,SOL_SOCKET,SO_BINDTODEVICE,interface,strlen(interface)+1) < 0 ||
+            (connect(fd,(const struct sockaddr *)&target,sizeof(target)) < 0 && errno != EINPROGRESS)) {
+            close(fd);
+            continue;
+        }
+        targets[count] = target.sin_addr;
+        waiting[count++] = (struct pollfd){.fd=fd,.events=POLLOUT};
+    }
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC,&start);
+    int budget = 300;
+    for (nfds_t pending = count; pending && budget > 0; ) {
+        if (poll(waiting,count,budget) <= 0) break;
+        for (nfds_t i = 0; i < count; i++) {
+            if (waiting[i].fd < 0 || !waiting[i].revents) continue;
+            int error;
+            socklen_t size = sizeof(error);
+            char address[INET_ADDRSTRLEN];
+            if (getsockopt(waiting[i].fd,SOL_SOCKET,SO_ERROR,&error,&size) == 0 && !error &&
+                inet_ntop(AF_INET,&targets[i],address,sizeof(address)))
+                json_object_array_add(addresses,json_object_new_string(address));
+            close(waiting[i].fd);
+            waiting[i].fd = -1;
+            pending--;
+        }
+        clock_gettime(CLOCK_MONOTONIC,&now);
+        budget = 300 - (int)((now.tv_sec-start.tv_sec)*1000 + (now.tv_nsec-start.tv_nsec)/1000000);
+    }
+    for (nfds_t i = 0; i < count; i++)
+        if (waiting[i].fd >= 0) close(waiting[i].fd);
+}
+
+static int tv_adb_scan(struct mg_connection *conn) {
+    if (pthread_mutex_trylock(&tv_scan_lock))
+        return failure(conn,409,"正在搜索局域网设备，请稍候");
+    struct ifaddrs *interfaces;
+    if (getifaddrs(&interfaces) < 0) {
+        pthread_mutex_unlock(&tv_scan_lock);
+        return failure(conn,503,"无法读取局域网地址");
+    }
+    json_object *result = json_object_new_object(), *addresses = json_object_new_array();
+    uint32_t seen[2];
+    size_t count = 0;
+    for (struct ifaddrs *entry = interfaces; entry && count < sizeof(seen)/sizeof(seen[0]); entry = entry->ifa_next) {
+        if (!entry->ifa_addr || !entry->ifa_netmask || entry->ifa_addr->sa_family != AF_INET ||
+            (entry->ifa_flags & (IFF_UP | IFF_RUNNING | IFF_BROADCAST)) != (IFF_UP | IFF_RUNNING | IFF_BROADCAST))
+            continue;
+        uint32_t own = ntohl(((struct sockaddr_in *)entry->ifa_addr)->sin_addr.s_addr);
+        if ((own >> 24) != 10 && (own >> 20) != 0xac1 &&
+            (own >> 16) != 0xc0a8 && (own >> 16) != 0xa9fe) continue;
+        uint32_t mask = ntohl(((struct sockaddr_in *)entry->ifa_netmask)->sin_addr.s_addr);
+        if (mask < 0xffffff00u) mask = 0xffffff00u;
+        uint32_t network = own & mask, broadcast = network | ~mask;
+        if (broadcast - network < 3 || (count && seen[0] == network)) continue;
+        seen[count++] = network;
+        for (uint32_t start = network+1; start < broadcast; start += 32)
+            tv_scan_batch(entry->ifa_name,own,start,start+32 < broadcast ? start+32 : broadcast,addresses);
+    }
+    freeifaddrs(interfaces);
+    pthread_mutex_unlock(&tv_scan_lock);
+    json_object_object_add(result,"addresses",addresses);
+    return response_json(conn,200,result);
+}
+
+static int computer_action(json_object *form, int interface, const char *action,
+        const char **problem, char detail[320]) {
     const char *token = json_text(form,"Token");
-    (void)interface;
+    if (!strcmp(action,"computer-disconnect")) {
+        if (control_call("cancel",NULL)) return 503;
+        computer_token[0]=0;
+        return 204;
+    }
     if (!strcmp(action,"computer-start")) {
+        const char *system = json_text(form,"System");
+        int android = !strncmp(system,"android",7);
+        int wired = !strcmp(system,"android-usb") || !strcmp(system,"android-tv-usb");
+        if (interface == USB_LAN_ACCESS && (wired || !strcmp(system,"android"))) {
+            *problem = "请用 Wi-Fi 打开管理页，再启动此 USB 控制模式";
+            return 409;
+        }
         if (driver_token[0]) { *problem="请先退出驱动安装窗口"; return 409; }
         unsigned char random[16];
         if (!random_data(random,sizeof(random))) return 500;
-        if (control_call("start",json_text(form,"System"))) {
-            *problem="无法装载控制盘。请检查是否已有配对窗口，或重新连接 USB。";
+        const char *const args[] = {CONTROL_CLI,"start",system,NULL};
+        if (run(args,NULL,detail,320,15)) {
+            *problem = android && *detail ? detail : "无法启动控制。请检查是否已有配对窗口，或重新连接 USB。";
             return 409;
         }
-        char record[160];
-        for (size_t i=0;i<sizeof(systems)/sizeof(systems[0]);i++) {
-            if (strcmp(systems[i].id,json_text(form,"System"))) continue;
-            snprintf(record,sizeof(record),CONTROL_ROOT "paired-%s.pub",systems[i].id);
-            unlink(record);
-            link(CONTROL_ROOT "identity.pub",record);
-            break;
+        if (!strcmp(system,"android")) {
+            char udc[64];
+            if (read_line(GADGET "UDC",udc,sizeof(udc)) || !*udc ||
+                attribute(GADGET "UDC","\n")) {
+                (void)control_call("cancel",NULL);
+                *problem="无法刷新 Android USB 安装盘";
+                return 503;
+            }
+            usleep(350000);
+            if (attribute(GADGET "UDC",udc)) {
+                (void)control_call("cancel",NULL);
+                ensure_bound();
+                *problem="无法重新连接 Android USB 安装盘";
+                return 503;
+            }
         }
         for (size_t i=0;i<sizeof(random);i++) snprintf(computer_token+2*i,3,"%02x",random[i]);
         return 200;
     }
     if (!computer_token[0] || strlen(token)!=32 || !constant_equal(computer_token,token,32)) {
-        *problem="配对窗口已过期，请重新开始"; return 409;
+        *problem="连接窗口已过期，请重新开始"; return 409;
     }
     if (!strcmp(action,"computer-cancel")) {
         if (control_call("cancel",NULL)) return 503;
         computer_token[0]=0;
+        return 204;
+    }
+    if (!strcmp(action,"computer-tv-scan")) {
+        char platform[32], state[24];
+        if (read_line(CONTROL_ROOT "platform",platform,sizeof(platform)) ||
+            read_line(CONTROL_ROOT "state",state,sizeof(state)) ||
+            strcmp(platform,"android-tv-wifi") || strcmp(state,"setup")) {
+            *problem="请先开始电视的无线 ADB 连接";
+            return 409;
+        }
+        return 200;
+    }
+    if (!strcmp(action,"computer-adb-confirm")) {
+        const char *const args[] = {CONTROL_CLI,"adb-confirm",NULL};
+        const char *input = json_object_to_json_string_ext(form,JSON_C_TO_STRING_PLAIN);
+        if (strlen(input)>2047) { *problem="ADB 连接信息过长"; return 400; }
+        if (run(args,input,detail,320,18)) {
+            *problem=*detail ? detail : "ADB 连接失败。请检查手机或电视上的调试状态";
+            return 409;
+        }
         return 204;
     }
     if (!strcmp(action,"computer-confirm")) {
@@ -477,6 +648,12 @@ int usb_handle(struct mg_connection *conn, int interface) {
             char state[24]="idle";
             if (read_line(CONTROL_ROOT "state",state,sizeof(state))) strcpy(state,"idle");
             json_object_object_add(result,"computer",json_object_new_string(state));
+            char platform[32] = "";
+            read_line(CONTROL_ROOT "platform",platform,sizeof(platform));
+            json_object_object_add(result,"computerPlatform",json_object_new_string(platform));
+            char message[320] = "";
+            if (!read_line(CONTROL_ROOT "adb-feedback",message,sizeof(message)) && *message)
+                json_object_object_add(result,"computerMessage",json_object_new_string(message));
         }
         for (size_t i = 0; i < sizeof(systems)/sizeof(systems[0]); i++) {
             char path[PATH_MAX];
@@ -497,7 +674,8 @@ int usb_handle(struct mg_connection *conn, int interface) {
     json_object *form = request_json(conn);
     if (!form) return failure(conn,400,"请求格式无效");
     const char *mode = json_text(form,"Mode"), *problem = "无法切换 USB 模式";
-    char token[sizeof(driver_token)] = "";
+    int tv_scan = !strcmp(mode,"computer-tv-scan");
+    char token[sizeof(driver_token)] = "", detail[320] = "";
     int status = 204;
     pthread_mutex_lock(&lock);
     if (!strcmp(mode,"connection-mode")) {
@@ -514,8 +692,10 @@ int usb_handle(struct mg_connection *conn, int interface) {
             }
         }
     } else if (!strncmp(mode,"computer-",9)) {
-        status = computer_action(form,interface,mode,&problem);
+        status = computer_action(form,interface,mode,&problem,detail);
         if (status == 200) strcpy(token,computer_token);
+    } else if (!access(CONTROL_ROOT "android-host",F_OK)) {
+        status=409; problem="请先结束有线 ADB 控制";
     } else if (!strcmp(mode,"keepalive") || !strcmp(mode,"restore")) {
         const char *given = json_text(form,"Token");
         if (driver_token[0] && strlen(given) == 32 && constant_equal(given,driver_token,32)) {
@@ -580,6 +760,7 @@ int usb_handle(struct mg_connection *conn, int interface) {
     pthread_mutex_unlock(&lock);
     json_object_put(form);
     if (status == 200) {
+        if (tv_scan) return tv_adb_scan(conn);
         json_object *result = json_object_new_object();
         json_object_object_add(result,"token",json_object_new_string(token));
         return response_json(conn,200,result);

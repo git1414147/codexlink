@@ -1,0 +1,6 @@
+#!/bin/sh
+case "${1-}" in
+    check) printf '%s\n' '{"dns_block":false,"tunnel":false,"nft":false,"rules":0,"mode":"local-proxy"}' ;;
+    up|down) printf '%s\n' 'Local proxy only: no DNS, TUN, routing or firewall changes.' ;;
+    *) printf '%s\n' 'usage: clash-local-net check|up|down' >&2; exit 2 ;;
+esac

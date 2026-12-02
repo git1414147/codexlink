@@ -3,7 +3,8 @@
 
 #include "civetweb.h"
 #include <json-c/json.h>
-void computer_input_context(json_object *input, const char *thread);
+int computer_input_context(json_object *input, const char *thread, const void *owner, const char *id);
+void computer_context_result(const void *owner, const char *id, int accepted);
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -53,7 +54,11 @@ int auth_setup(struct mg_connection *conn);
 int auth_name(char *out, size_t size);
 int auth_start(void);
 int files_handle(struct mg_connection *conn, const char *prefix);
+int qq_publish_shared_files(const char *outbox, int *saved);
 int codex_image_handle(struct mg_connection *conn, const char *name);
+const char *codex_image_type(const char *name,int fd);
+int store_attachment(const char *name,char *key,size_t capacity,int (*writer)(int,void *),void *context);
+json_object *codex_input(json_object *input);
 int codex_attachment_handle(struct mg_connection *conn, const char *key);
 int codex_attachment_path(const char *key, char *path, size_t size, int *image);
 int device_start(void);
@@ -64,8 +69,11 @@ void usb_start(void);
 void usb_stop(void);
 int usb_handle(struct mg_connection *conn, int interface);
 void websockets_register(struct mg_context *server);
+int qq_prompt_refresh(const char *thread);
 void qq_start(void);
 void qq_stop(void);
+int qq_unbind_deleted_thread(const char *thread);
+json_object *codex_delete_thread(const char *thread);
 int qq_handle(struct mg_connection *conn,const char *path,const char *method);
 int proxy_domains(struct mg_connection *conn,const char *path,const char *method);
 

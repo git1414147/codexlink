@@ -1,0 +1,16 @@
+[Unit]
+Description=CodexLink USB IPv4 bridge
+Before=codexlink.service
+After=netfilter-persistent.service
+
+[Service]
+Type=simple
+RuntimeDirectory=codexlink-bridge
+ExecStartPre=/usr/bin/python3 /usr/local/lib/codexlink-c/bridge/bridge.py prepare
+ExecStart=/usr/bin/python3 /usr/local/lib/codexlink-c/bridge/bridge.py run
+ExecStopPost=/usr/bin/python3 /usr/local/lib/codexlink-c/bridge/bridge.py stop
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

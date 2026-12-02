@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "qq_wire.h"
+#include <pthread.h>
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -68,7 +69,7 @@ static size_t collect(char *data, size_t size, size_t count, void *opaque) {
     return bytes;
 }
 
-long qq_http(const char *url,const char *authorization,const char *app_id,json_object *message,json_object **response) {
+long qq_http(const char *method,const char *url,const char *authorization,const char *app_id,json_object *message,json_object **response) {
     if (response) *response = NULL;
     CURL *curl = easy(url);
     if (!curl) return 0;
@@ -89,6 +90,7 @@ long qq_http(const char *url,const char *authorization,const char *app_id,json_o
         const char *serialized = json_object_to_json_string_ext(message, JSON_C_TO_STRING_PLAIN);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, serialized);
     }
+    curl_easy_setopt(curl,CURLOPT_CUSTOMREQUEST,method);
     struct output buffer = {0};
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
@@ -305,4 +307,114 @@ int qq_thread_id(const char *id) {
         if (i==8||i==13||i==18||i==23) { if (id[i]!='-') return 0; }
         else if (!isxdigit((unsigned char)id[i])) return 0;
     return 1;
+}
+
+struct download {
+    const char *url;
+    size_t available, written;
+    int fd;
+};
+
+static size_t save_chunk(char *data,size_t size,size_t count,void *opaque) {
+    struct download *d=opaque;
+    if (size && count>(d->available-d->written)/size) return 0;
+    size_t bytes=size*count, pos=0;
+    while (pos<bytes) {
+        ssize_t n=write(d->fd,data+pos,bytes-pos);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return 0;
+        pos+=n;
+    }
+    d->written+=bytes;
+    return bytes;
+}
+
+static int download_to(int fd,void *context) {
+    struct download *d=context;
+    CURL *curl=easy(d->url);
+    if (!curl) return 502;
+    d->fd=fd;
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,90000L);
+    curl_easy_setopt(curl,CURLOPT_FAILONERROR,1L);
+    curl_easy_setopt(curl,CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)d->available);
+    curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,save_chunk);
+    curl_easy_setopt(curl,CURLOPT_WRITEDATA,d);
+    long status=0;
+    CURLcode result=curl_easy_perform(curl);
+    curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+    curl_easy_cleanup(curl);
+    return result==CURLE_OK && status==200 ? 0 : 502;
+}
+
+int qq_download_attachment(json_object *meta,char *key,size_t capacity,size_t *remaining) {
+    const char *raw=json_text(meta,"url"), *name=json_text(meta,"filename");
+    if (!*name) name=json_text(meta,"file_name");
+    const char *type=json_text(meta,"content_type");
+    const char *ext=!strcasecmp(type,"image/jpeg") ? ".jpg" : !strcasecmp(type,"image/png") ? ".png" :
+        !strcasecmp(type,"image/gif") ? ".gif" : !strcasecmp(type,"image/webp") ? ".webp" : NULL;
+    char image_name[NAME_MAX+1];
+    if (ext && (!*name || !strchr(name,'.'))) {
+        if (snprintf(image_name,sizeof(image_name),"%s%s",*name ? name : "image",ext)>=(int)sizeof(image_name)) return 0;
+        name=image_name;
+    }
+    if (!*name) name="attachment.bin";
+    if (!strncasecmp(raw,"http://",7)) raw+=7;
+    char url[8192];
+    if (!*raw || snprintf(url,sizeof(url),"%s%s",!strncasecmp(raw,"https://",8) ? "" :
+        !strncmp(raw,"//",2) ? "https:" : "https://",raw)>=(int)sizeof(url)) return 0;
+    /* QQ may omit the scheme. Validate the entire authority before passing it to curl. */
+    const char *host=url+8;
+    size_t n=strcspn(host,"/");
+    if (!host[n] || n!=strspn(host,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")) return 0;
+    const char *suffixes[]={".qq.com",".qq.com.cn",".qpic.cn",".gtimg.cn",".gtimg.com",".qlogo.cn"};
+    for (size_t i=0;i<sizeof(suffixes)/sizeof(*suffixes);i++) {
+        size_t len=strlen(suffixes[i]);
+        if (n<=len || strncasecmp(host+n-len,suffixes[i],len)) continue;
+        struct download d={.url=url,.available=*remaining};
+        if (store_attachment(name,key,capacity,download_to,&d)) return 0;
+        *remaining-=d.written;
+        return 1;
+    }
+    return 0;
+}
+
+json_object *qq_upload_file(const char *url,const char *auth,const char *app,const char *name,int fd) {
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 ||
+        st.st_size<=0 || st.st_size>10*1024*1024) return NULL;
+    /* Bound peak memory on the device when multiple bots deliver files. */
+    static pthread_mutex_t upload_lock=PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&upload_lock);
+    json_object *response=NULL;
+    size_t size=(size_t)st.st_size, pos=0;
+    char *encoded=malloc(4*((size+2)/3)+1);
+    unsigned char chunk[24576];
+    while (encoded && pos<size) {
+        size_t need=size-pos<sizeof(chunk) ? size-pos : sizeof(chunk), got=0;
+        while (got<need) {
+            ssize_t n=pread(fd,chunk+got,need-got,pos+got);
+            if (n<0 && errno==EINTR) continue;
+            if (n<=0) break;
+            got+=n;
+        }
+        if (got!=need) break;
+        encode64((unsigned char *)encoded+4*(pos/3),chunk,(int)got);
+        pos+=got;
+    }
+    if (encoded && pos==size) {
+        json_object *body=json_object_new_object();
+        json_object_object_add(body,"file_data",json_object_new_string(encoded));
+        free(encoded); encoded=NULL;
+        json_object_object_add(body,"file_name",json_object_new_string(name));
+        json_object_object_add(body,"file_type",json_object_new_int(codex_image_type(name,fd)?1:4));
+        json_object_object_add(body,"srv_send_msg",json_object_new_boolean(0));
+        long status=qq_http("POST",url,auth,app,body,&response);
+        json_object_put(body);
+        if (status<200 || status>=300 || !*json_text(response,"file_info")) {
+            json_object_put(response); response=NULL;
+        }
+    }
+    free(encoded);
+    pthread_mutex_unlock(&upload_lock);
+    return response;
 }

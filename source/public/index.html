@@ -147,16 +147,19 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-activity>.codex-item-text{padding:8px 10px;border-top:1px solid #e0ece4;font-family:ui-monospace,monospace;font-size:.83rem}
 .codex-toolbar{display:grid;grid-template-columns:minmax(140px,1fr) minmax(75px,.6fr);gap:8px}
 .codex-chat textarea{min-height:90px}
+#codex-form{grid-template-columns:minmax(0,1fr)}
 #codex-message{resize:none}
 #codex-attach{width:36px;height:36px;padding:0;font-size:1.45rem;line-height:1}
 .codex-draft-files{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .codex-draft-files[hidden]{display:none}
-.codex-draft-files li{display:flex;align-items:center;gap:6px;max-width:100%;margin:0;padding:4px 6px 4px 9px;border:1px solid #d8e6de;border-radius:8px;background:#f0f6f2;font-size:.86rem}
-.codex-draft-files span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.codex-draft-files li{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;margin:0;padding:4px 6px 4px 9px;border:1px solid #d8e6de;border-radius:8px;background:#f0f6f2;font-size:.86rem}
+.codex-draft-files span{min-width:0}
+.codex-draft-files span,.codex-item-file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .codex-draft-files button{flex:none;padding:0 6px}
-.codex-item-file{display:block;width:fit-content;max-width:100%;margin-top:6px;padding:4px 9px;border:1px solid #a9c4b3;border-radius:8px;background:#f7faf8;overflow-wrap:anywhere}
+.codex-item-file{display:block;width:fit-content;max-width:100%;margin-top:6px;padding:4px 9px;border:1px solid #a9c4b3;border-radius:8px;background:#f7faf8}
 .codex-composer-actions{flex-wrap:nowrap}
 .codex-composer-actions button{flex:none}
+@media(max-width:420px){.codex-composer-actions{gap:4px}.codex-composer-actions :is(#codex-send,#codex-stop){padding-inline:6px}}
 .codex-composer-info{display:grid;grid-template-rows:repeat(2,minmax(0,1fr));align-items:center;align-self:stretch;justify-items:end;min-width:0;flex:1;text-align:right;line-height:1.15;font-variant-numeric:tabular-nums}
 .codex-composer-info small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #codex-title{overflow-wrap:anywhere}
@@ -172,7 +175,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .codex-question .answer-option input{width:auto;margin:5px 0 0}
 .codex-question .answer-option small{display:block;font-weight:400}
 .codex-question textarea{min-height:70px}
-@media(max-width:660px){.codex-layout{grid-template-columns:1fr}.codex-transcript{height:45vh}}
+@media(max-width:660px){.codex-layout{grid-template-columns:minmax(0,1fr)}.codex-transcript{height:45vh}}
 .qq-settings{width:min(480px,calc(100vw - 24px))}
 .qq-settings-heading{display:flex;align-items:center;gap:11px;margin-bottom:14px}
 .qq-settings-heading>div{min-width:0}
@@ -199,12 +202,12 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #codex-image-preview img{position:absolute;inset-inline-start:50%;top:50%;max-width:100%;max-height:100%;transform:translate(-50%,-50%);transform-origin:center;user-select:none}
 .usb-actions:has(#usb-platform){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
 .usb-actions:has(#usb-platform)>label{min-width:0}
-.codex-sidebar{--thread-control-height:42.5px;padding:12px;align-self:start}
+.codex-sidebar{--thread-control-height:38.25px;padding:12px;align-self:start}
 .codex-sidebar label,.codex-sidebar .actions{margin:0}
-.codex-sidebar select{padding:3px 9px;height:var(--thread-control-height);font-size:16px}
+.codex-sidebar select{padding:3px 9px;height:42.5px;font-size:16px}
 #codex-workspace{padding-block:0;line-height:1.3;align-items:center}
 .codex-sidebar #codex-workspace-actions{margin:6px 0 10px}
-#codex-more{font-size:13px;padding:3px 8px;min-height:35px;line-height:1.3}
+#codex-more{font-size:13px;padding:3px 8px;min-height:31.5px;line-height:1.3}
 .codex-thread-top{align-items:center;flex-wrap:wrap;gap:5px;border-top:1px solid #d8e6de;padding-top:8px}
 #codex-workspace-actions button,.codex-thread-top>button{box-sizing:border-box;font-size:16px;line-height:21px;height:var(--thread-control-height);padding:4px 9px;white-space:nowrap}
 #codex-add-project,#codex-delete-project{flex:0 0 50px}
@@ -386,7 +389,7 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   <div class="codex-layout">
     <section class="codex-sidebar">
       <label><select id="codex-workspace" aria-label="工作区"><option value="">全部工作区</option></select></label>
-      <div class="actions" id="codex-workspace-actions"><button id="codex-add-project" data-admin type="button">添加</button><button id="codex-delete-project" data-admin type="button" disabled>删除</button><button id="computer-open" data-admin type="button">控制电脑</button></div>
+      <div class="actions" id="codex-workspace-actions"><button id="codex-add-project" data-admin type="button">添加</button><button id="codex-delete-project" data-admin type="button" disabled>删除</button><button id="computer-open" data-admin type="button">控制设备</button></div>
       <div class="codex-thread-top"><div class="thread-filter" role="radiogroup" aria-label="对话列表"><label><input id="codex-current" type="radio" name="thread-filter" checked><span>当前</span></label><label><input id="codex-archived" type="radio" name="thread-filter"><span>已归档</span></label></div><button id="codex-new" data-admin type="button" disabled>新对话</button><button id="qq-bots-open" type="button">QQ 机器人</button></div>
       <div class="codex-threads" id="codex-threads"></div>
       <button id="codex-more" type="button" hidden>更多对话</button>
@@ -462,25 +465,63 @@ body.ssh-active{display:flex;flex-direction:column;height:100vh;height:100dvh}
   </dialog>
 </div>
 <dialog id="computer-dialog" class="site-dialog" data-admin aria-labelledby="computer-title">
-  <h2 id="computer-title">控制电脑</h2>
+  <h2 id="computer-title">控制设备</h2>
   <form id="computer-form">
-    <label>电脑系统
+    <label>设备系统
       <select id="computer-platform">
         <option value="windows7">Windows 7</option><option value="windows10">Windows 10</option>
         <option value="windows11">Windows 11</option><option value="linux">Linux</option>
         <option value="macos">macOS</option>
+        <option value="android">Android 手机</option>
+        <option value="android-tv">Android TV</option>
       </select>
     </label>
+    <label id="computer-mode-label" hidden>连接方式
+      <select id="computer-mode">
+        <option value="accessibility">无障碍</option>
+        <option value="usb">有线 ADB</option>
+        <option value="wifi">无线 ADB</option>
+      </select>
+    </label>
+    <p id="computer-mode-guide" hidden></p>
+    <button id="computer-adb-help" class="usb-help-link" type="button" hidden>不会开启 ADB？</button>
   </form>
   <form id="computer-confirm-form" hidden>
     <p id="computer-media-help"></p>
-    <label>电脑端显示的六位配对码<input id="computer-pairing" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label>
+    <label id="computer-pairing-label">受控端显示的六位配对码<input id="computer-pairing" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false"></label>
+    <fieldset id="computer-adb-fields" disabled hidden>
+      <legend>无线调试</legend>
+      <label>设备 IP 地址<input id="computer-adb-address" required placeholder="192.168.73.10" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false"></label>
+      <label>连接端口（无线调试主页）<input id="computer-adb-connect-port" required pattern="[0-9]{1,5}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+      <label id="computer-adb-pair-port-label">配对端口（配对弹窗）<input id="computer-adb-pair-port" required pattern="[0-9]{1,5}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+      <label id="computer-adb-pair-code-label">无线调试配对码<input id="computer-adb-pair-code" required pattern="[0-9]{6}" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+    </fieldset>
+    <fieldset id="computer-tv-fields" disabled hidden>
+      <legend>电视无线 ADB</legend>
+      <button id="computer-tv-scan" type="button">搜索局域网设备</button>
+      <p id="computer-tv-scan-status" role="status"></p>
+      <label id="computer-tv-results-label" hidden>搜索结果
+        <select id="computer-tv-results"><option value="">选择电视地址</option></select>
+      </label>
+      <label>电视 IP 地址<input id="computer-tv-address" required placeholder="可选择搜索结果或手动输入" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false"></label>
+      <label>ADB 端口<input id="computer-tv-port" pattern="[0-9]{1,5}" inputmode="numeric" maxlength="5" placeholder="5555" autocomplete="off"></label>
+    </fieldset>
+    <button id="computer-adb-setup-help" class="usb-help-link" type="button" hidden>不会开启 ADB？</button>
     <div class="actions"><button id="computer-confirm" class="primary" type="submit">确认并检测连接</button></div>
   </form>
   <p id="computer-help" role="status"></p>
   <div class="actions" id="computer-actions">
     <button id="computer-close" type="button">关闭</button>
+    <button id="computer-disconnect" type="button" hidden>断开控制</button>
     <button id="computer-start" class="primary" type="submit" form="computer-form">开始控制</button>
+  </div>
+</dialog>
+<dialog id="computer-adb-help-dialog" class="site-dialog" data-admin aria-labelledby="computer-adb-help-title">
+  <h2 id="computer-adb-help-title">不会开启 ADB？</h2>
+  <p id="computer-adb-help-text"></p>
+  <div class="actions">
+    <button id="computer-adb-help-close" type="button">返回</button>
+    <button id="computer-adb-use-accessibility" class="primary" type="button">选择无障碍模式</button>
   </div>
 </dialog>
 <dialog id="usb-help-dialog" class="site-dialog" aria-labelledby="usb-help-title">
@@ -530,7 +571,7 @@ let chooser = false, activePanel = 'codex', folder = [], terminal, socket;
 let sshRetry, sshRetryDelay = 1000;
 let siteRole = '';
 let usbStatus, usbSystems = "", usbToken = '', usbHeartbeat, usbBusy = false, usbPlan = '', usbCompatFailed = false;
-let computerToken = '', computerBusy = false;
+let computerToken = '', computerProfile = '', computerBusy = false;
 const adminView = () => siteRole === 'admin';
 function setActionLink(link, url) {
   link.setAttribute('data-admin','');
@@ -1127,7 +1168,7 @@ async function refreshUSB() {
   const status = await api('usb');
   usbStatus = status;
   if(!usbBusy)$('usb-connection-mode').value=status.connectionMode;
-  if (adminView() && status.computer) renderComputerButton(status.computer);
+  if (adminView() && status.computer) renderComputerButton(status.computer,status.computerPlatform);
   const online = ['ncm','ecm','rndis'].includes(status.mode);
   $('usb-state').textContent = online ? (status.linkUp ? 'USB 网卡已连接' : 'USB 网卡已开启，等待电脑识别') +
     (status.mode === 'rndis' ? ' · 兼容模式' : '') :
@@ -1270,20 +1311,127 @@ window.addEventListener('pagehide',()=>{
     headers:{'X-OpenStick-Request':'1','Content-Type':'application/json'},
     body:JSON.stringify({Mode:'restore',Token:usbToken})}).catch(()=>{});
 });
-function renderComputerButton(state) {
-  $('computer-open').textContent = state === 'connected' ? '已连接电脑' : '控制电脑';
+const computerAdbModes = ['android-usb','android-wifi','android-tv-usb','android-tv-wifi'];
+const computerGuides = {
+  android: '用 OTG 数据线将手机接到 Codex Link，并通过 Wi-Fi 打开管理页。点击「开始控制」后，在手机文件管理器的 CODEXLINK U 盘里安装 SETUP.APK。',
+  'android-usb': '通过 Wi-Fi 打开管理页。开启手机的「USB 调试」。点击「开始控制」切换 Codex Link 的 USB 角色，再用支持数据的 Type-C 转接线（非 OTG）接手机，确保 Codex Link 有稳定供电。解锁手机并在弹窗中允许 USB 调试。',
+  'android-wifi': '将手机与 Codex Link 连进同一个 Wi-Fi。在开发者选项开启「无线调试」，记下主页的 IP 地址和连接端口。打开「使用配对码配对设备」，在弹窗保持打开时填写配对端口和六位配对码。',
+  'android-tv-usb': '通过 Wi-Fi 打开管理页。在电视的开发者选项开启「USB 调试」。确认电视有厂商标注的 USB 调试或设备端口，点击「开始控制」后使用该端口对应的数据线连接，再用遥控器确认授权。普通电视 USB 主机端口无法用于此模式。',
+  'android-tv-wifi': '将电视和 Codex Link 接入同一个局域网，在电视上开启「ADB 调试」或「网络调试」。点击「开始控制」搜索电视，也可以手动填写电视 IP。发起连接后，在电视弹窗里用遥控器选择「允许」。',
+};
+function selectedControlProfile() {
+  const system = value('computer-platform'), mode = value('computer-mode');
+  return system.startsWith('android') && mode !== 'accessibility' ? system + '-' + mode : system;
 }
+function renderComputerOptions() {
+  const system = value('computer-platform');
+  const tv = system === 'android-tv';
+  const select = $('computer-mode');
+  select.options[0].hidden = select.options[0].disabled = tv;
+  if (tv && select.value === 'accessibility') select.value = 'wifi';
+  $('computer-mode-label').hidden = !system.startsWith('android');
+  const profile = selectedControlProfile();
+  const guide = computerGuides[profile];
+  $('computer-mode-guide').hidden = !guide;
+  $('computer-mode-guide').textContent = guide || '';
+  $('computer-adb-help').hidden = !computerAdbModes.includes(profile);
+}
+async function scanComputerTV() {
+  const token = computerToken;
+  if (!adminView() || !token || computerProfile !== 'android-tv-wifi') return;
+  const button = $('computer-tv-scan'), status = $('computer-tv-scan-status');
+  const results = $('computer-tv-results');
+  button.disabled = true;
+  status.textContent = '正在搜索局域网设备…';
+  try {
+    const {addresses} = await api('usb',{Mode:'computer-tv-scan',Token:token});
+    if (computerToken !== token) return;
+    results.length = 1;
+    for (const address of addresses) results.add(new Option(address,address));
+    $('computer-tv-results-label').hidden = !addresses.length;
+    status.textContent = addresses.length ? '以下地址开放了 5555 端口，请选择你的电视。' :
+      '未找到使用 5555 端口的设备。请确认电视 ADB 已开启，或手动填写电视地址。';
+  } catch (error) {
+    if (computerToken === token) status.textContent = error.message;
+  } finally {
+    if (computerToken === token) button.disabled = false;
+  }
+}
+$('computer-tv-scan').onclick = scanComputerTV;
+$('computer-tv-results').onchange = () => {
+  const address = value('computer-tv-results');
+  if (!address) return;
+  $('computer-tv-address').value = address;
+  $('computer-tv-port').value = '5555';
+};
+function renderComputerButton(state, platform) {
+  const label = platform?.startsWith('android-tv') ? '已连接电视' :
+    platform?.startsWith('android') ? '已连接手机' : '已连接电脑';
+  $('computer-open').textContent = state === 'connected' ? label : '控制设备';
+}
+$('computer-platform').onchange = () => {
+  const system = value('computer-platform');
+  if (system === 'android') $('computer-mode').value = 'accessibility';
+  if (system === 'android-tv') $('computer-mode').value = 'wifi';
+  renderComputerOptions();
+};
+$('computer-mode').onchange = renderComputerOptions;
 $('computer-open').onclick = async () => {
   if (!adminView() || computerBusy) return;
   const status = await api('usb').catch(()=>null);
   const connected = status?.computer === 'connected';
-  renderComputerButton(status?.computer);
-  $('computer-help').textContent = connected ? '电脑已通过 USB 连接。可在 Codex 对话中使用当前授权的终端或桌面，关闭电脑端程序即可断开。' : '';
+  const platform = status?.computerPlatform;
+  renderComputerButton(status?.computer,platform);
+  $('computer-help').textContent = connected ? (platform?.startsWith('android-tv') ?
+    '电视已连接。现在可以在 Codex 对话里请它操作这台电视。' : platform?.startsWith('android') ?
+    'Android 已连接。现在可以在 Codex 对话里请它操作这台设备。' :
+    '电脑已通过 USB 连接。可在 Codex 对话中使用当前授权的终端或桌面。') : '';
   $('computer-form').hidden = connected;
   $('computer-confirm-form').hidden = true;
-  if (value('usb-platform')) $('computer-platform').value = value('usb-platform');
+  $('computer-disconnect').hidden = !connected;
+  if (!connected) {
+    $('computer-platform').value = navigator.userAgent.includes('Android') ? 'android' : value('usb-platform') || 'linux';
+    $('computer-mode').value = 'accessibility';
+    renderComputerOptions();
+  }
   $('computer-start').disabled = false;
-  $('computer-dialog').showModal();
+  if (!$('computer-dialog').open) $('computer-dialog').showModal();
+};
+function showAdbHelp() {
+  const tv = value('computer-platform') === 'android-tv';
+  $('computer-adb-help-text').textContent = tv ?
+    (value('computer-mode') === 'wifi' ?
+      '在电视设置的「关于」或「设备偏好设置」中找到系统版本号，连续按遥控器确认键开启开发者选项，再找「ADB 调试」「网络调试」或「无线 ADB」开关。若只看到一个开关，打开后就可以回到本页搜索。手动填写时，可在电视的网络设置里查看 IP，端口默认 5555。连接时留意电视上的授权弹窗。' :
+      '在电视设置的「关于」或「设备偏好设置」中找到系统版本号，连续按遥控器确认键开启开发者选项，再启用 USB 调试。有线方式需要电视有厂商标注的 USB 调试或设备端口。') :
+    '先选择「无障碍」并按提示连接手机，然后在 Codex 对话中发送「请帮我找到并开启这台 Android 手机的 ADB 调试」。Codex 可以带你找到开发者选项，系统的调试授权弹窗需要你在手机上确认。';
+  $('computer-adb-use-accessibility').hidden = tv;
+  $('computer-adb-help-dialog').showModal();
+}
+$('computer-adb-help').onclick = $('computer-adb-setup-help').onclick = showAdbHelp;
+$('computer-adb-help-close').onclick = () => $('computer-adb-help-dialog').close();
+$('computer-adb-use-accessibility').onclick = async () => {
+  if (computerBusy) return;
+  if (computerToken && !(await closeComputer(false))) return;
+  $('computer-adb-help-dialog').close();
+  $('computer-platform').value = 'android';
+  $('computer-mode').value = 'accessibility';
+  $('computer-form').hidden = false;
+  $('computer-confirm-form').hidden = true;
+  $('computer-help').textContent = '';
+  renderComputerOptions();
+};
+$('computer-disconnect').onclick = async () => {
+  if (!adminView() || computerBusy) return;
+  computerBusy = true;
+  try {
+    await api('usb',{Mode:'computer-disconnect'});
+    renderComputerButton('idle');
+    $('computer-dialog').close();
+  } catch (error) {
+    $('computer-help').textContent = error.message;
+  } finally {
+    computerBusy = false;
+  }
 };
 function watchComputerSetup(token) {
   setTimeout(async () => {
@@ -1291,9 +1439,9 @@ function watchComputerSetup(token) {
     try {
       const status = await api('usb');
       if (computerToken !== token) return;
-      if (status.computer === 'failed' || status.computer === 'idle') {
+      if (!computerBusy && (status.computer === 'failed' || status.computer === 'idle')) {
         computerToken = '';
-        $('computer-help').textContent = '配对已过期，请重新点击开始控制。';
+        $('computer-help').textContent = status.computerMessage || '连接窗口已过期，请重新点击开始控制。';
         $('computer-confirm-form').hidden = true;
         $('computer-form').hidden = false;
         return;
@@ -1308,18 +1456,39 @@ $('computer-form').onsubmit = async event => {
   computerBusy = true;
   $('computer-start').disabled = true;
   try {
-    const system = value('computer-platform');
-    $('computer-help').textContent = '正在准备 USB 控制盘…';
+    const system = selectedControlProfile();
+    const adb = computerAdbModes.includes(system), phoneWifi = system === 'android-wifi';
+    const tvWifi = system === 'android-tv-wifi';
+    $('computer-help').textContent = adb ? '正在准备 ADB 连接…' : '正在准备 USB 控制盘…';
     const {token} = await api('usb',{Mode:'computer-start',System:system});
     computerToken = token;
+    computerProfile = system;
     watchComputerSetup(token);
     $('computer-form').hidden = true;
     $('computer-pairing').value = '';
-    $('computer-media-help').textContent = system.startsWith('windows') ?
+    $('computer-pairing-label').hidden = $('computer-pairing').disabled = adb;
+    $('computer-adb-fields').hidden = $('computer-adb-fields').disabled = !phoneWifi;
+    $('computer-tv-fields').hidden = $('computer-tv-fields').disabled = !tvWifi;
+    $('computer-adb-setup-help').hidden = !adb;
+    $('computer-confirm').textContent = tvWifi ? '连接电视' : '确认并检测连接';
+    for (const id of ['address','connect-port','pair-port','pair-code']) $('computer-adb-'+id).value = '';
+    $('computer-media-help').textContent = tvWifi ?
+      '选择搜索到的电视或手动填写地址。点击「连接电视」后，在电视上允许 ADB 调试。' :
+      adb ? (phoneWifi ? computerGuides[system] :
+      '用数据线连接设备。开启 USB 调试并在设备上确认授权后，点击下方按钮检查连接。') : system === 'android' ?
+      '安装并打开 U 盘中的 SETUP.APK，按 App 引导开启无障碍，再点「允许控制」。将 App 显示的六位数字填在下面。' :
+      system.startsWith('windows') ?
       '双击 USB 盘中的 SETUP.EXE，在电脑上点击「允许控制」，然后输入六位配对码。' :
       '在 USB 盘目录打开终端，运行 sh ./SETUP.SH。按提示允许后，输入六位配对码。';
     $('computer-confirm-form').hidden = false;
     $('computer-help').textContent = '';
+    if (tvWifi) {
+      $('computer-tv-results').length = 1;
+      $('computer-tv-results-label').hidden = true;
+      $('computer-tv-address').value = '';
+      $('computer-tv-port').value = '5555';
+      scanComputerTV();
+    }
   } catch (err) { $('computer-help').textContent = err.message; }
   finally { computerBusy = false; $('computer-start').disabled = false; }
 };
@@ -1329,42 +1498,66 @@ $('computer-confirm-form').onsubmit = async event => {
   computerBusy = true;
   $('computer-confirm').disabled = true;
   const token = computerToken;
+  const tvWifi = computerProfile === 'android-tv-wifi';
+  if (tvWifi) $('computer-tv-fields').disabled = true;
   try {
-    await api('usb',{Mode:'computer-confirm',Token:token,Pairing:value('computer-pairing').trim()});
-    $('computer-help').textContent = '正在检测电脑连接…';
-    const until = Date.now() + 25000;
+    $('computer-help').textContent = tvWifi ? '请在电视上用遥控器允许 ADB 调试，正在等待授权…' : '正在检测设备连接…';
+    if (computerAdbModes.includes(computerProfile)) {
+      const fields = tvWifi ? {
+        Address:value('computer-tv-address').trim(), ConnectPort:value('computer-tv-port').trim()
+      } : computerProfile === 'android-wifi' ? {
+        Address:value('computer-adb-address').trim(), ConnectPort:value('computer-adb-connect-port').trim(),
+        PairPort:value('computer-adb-pair-port').trim(), PairCode:value('computer-adb-pair-code').trim()
+      } : {};
+      await api('usb',{Mode:'computer-adb-confirm',Token:token,...fields});
+    } else {
+      await api('usb',{Mode:'computer-confirm',Token:token,Pairing:value('computer-pairing').trim()});
+    }
+    const until = Date.now() + (tvWifi ? 55000 : 25000);
     while (computerToken === token) {
-      if (Date.now() > until) throw new Error('连接超时，请关闭窗口后重新配对。');
+      if (Date.now() > until) throw new Error('连接超时，请关闭窗口后重新连接。');
       const status = await api('usb');
+      if (computerToken !== token) break;
       if (status.computer === 'connected') {
         computerToken = '';
-        renderComputerButton('connected');
+        renderComputerButton('connected',status.computerPlatform);
         $('computer-dialog').close();
         break;
       }
-      if (status.computer === 'failed') throw new Error('连接已超时。请检查 USB 线和电脑端程序，然后重新配对。');
+      if (status.computer === 'failed' || status.computer === 'idle') {
+        computerToken = '';
+        $('computer-confirm-form').hidden = true;
+        $('computer-form').hidden = false;
+        throw new Error(status.computerMessage || '连接已结束。请检查设备和授权状态后重新连接。');
+      }
       await new Promise(resolve=>setTimeout(resolve,1600));
     }
-  } catch (err) { $('computer-help').textContent = err.message; }
-  finally { computerBusy = false; $('computer-confirm').disabled = false; }
+  } catch (err) {
+    if ($('computer-dialog').open) $('computer-help').textContent = err.message;
+  } finally {
+    if (tvWifi) $('computer-tv-fields').disabled = false;
+    computerBusy = false;
+    $('computer-confirm').disabled = false;
+  }
 };
-async function closeComputer() {
+async function closeComputer(close = true) {
   if (computerToken) {
     try {
       await api('usb',{Mode:'computer-cancel',Token:computerToken});
       computerToken = '';
     } catch (err) {
       const status = await api('usb').catch(()=>null);
-      if (!status || ['setup','checking'].includes(status.computer)) {
+      if (!status || ['setup','checking','authorizing'].includes(status.computer)) {
         $('computer-help').textContent = err.message;
-        return;
+        return false;
       }
       computerToken = '';
     }
   }
-  $('computer-dialog').close();
+  if (close) $('computer-dialog').close();
+  return true;
 }
-$('computer-close').onclick = closeComputer;
+$('computer-close').onclick = () => closeComputer();
 $('computer-dialog').addEventListener('cancel',event=>{event.preventDefault();closeComputer();});
 window.addEventListener('pagehide',()=>{
   if (!computerToken) return;
@@ -1444,7 +1637,7 @@ const sessionReady = Promise.resolve().then(() => {
   setInterval(refresh,4000);
   setInterval(()=>{
     if(activePanel==='codex' && adminView() && !chooser && !computerBusy)
-      api('usb').then(status=>renderComputerButton(status.computer)).catch(()=>{});
+      api('usb').then(status=>renderComputerButton(status.computer,status.computerPlatform)).catch(()=>{});
   },10000);
   setInterval(()=>{
     if(activePanel==='network' && !chooser) {

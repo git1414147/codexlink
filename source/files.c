@@ -215,8 +215,8 @@ static int temporary(int fd, char temp[48]) {
     return -1;
 }
 
-static int transfer_file(struct mg_connection *conn, int fd, int input) {
-    const struct mg_request_info *req = mg_get_request_info(conn);
+static int transfer_file(struct mg_connection *conn, int fd, int input, int *received) {
+    const struct mg_request_info *req = input < 0 ? mg_get_request_info(conn) : NULL;
     char buffer[FILE_BUFFER];
     int total = 0, outcome = 0;
     for (;;) {
@@ -234,6 +234,7 @@ static int transfer_file(struct mg_connection *conn, int fd, int input) {
         }
         if (outcome) break;
     }
+    if (received) *received = total;
     if (input < 0 && req->content_length >= 0 && total != req->content_length && !outcome) outcome = 400;
     return outcome;
 }
@@ -246,17 +247,19 @@ static int replace(struct mg_connection *conn, int parent, const char *name, int
     if (!existing && errno != ENOENT) return error_file(conn);
     if (existing && S_ISDIR(info.st_mode)) return failure(conn, 409, "目标是一个目录");
     const char *fresh = mg_get_header(conn, input < 0 ? "If-None-Match" : "Overwrite");
-    if (existing && fresh && !strcmp(fresh, input < 0 ? "*" : "F"))
+    int exclusive = fresh && !strcmp(fresh, input < 0 ? "*" : "F");
+    if (existing && exclusive)
         return failure(conn, 412, "目标文件已存在");
     char temp[48];
     int fd = temporary(parent, temp);
     if (fd < 0) return error_file(conn);
-    int outcome = transfer_file(conn, fd, input);
+    int outcome = transfer_file(conn, fd, input, NULL);
     if (close(fd) < 0 && !outcome) outcome = 500;
-    if (!outcome && renameat(parent, temp, parent, name) < 0) outcome = 500;
+    if (!outcome && renameat2(parent, temp, parent, name, exclusive ? RENAME_NOREPLACE : 0) < 0)
+        outcome = exclusive && errno == EEXIST ? 412 : 500;
     if (outcome) {
         unlinkat(parent, temp, 0);
-        return failure(conn, outcome, outcome == 413 ? "单个文件最大 64 MiB" : "文件传输未完成");
+        return failure(conn, outcome, outcome == 412 ? "目标文件已存在" : outcome == 413 ? "单个文件最大 64 MiB" : "文件传输未完成");
     }
     return reply(conn, existing ? 204 : 201, "application/json", "", NULL, 0);
 }
@@ -305,8 +308,11 @@ static int move_copy(struct mg_connection *conn, const char *prefix, int parent,
     } else if (exists && overwrite && !strcmp(overwrite, "F")) {
         result = failure(conn, 412, "目标文件已存在");
     } else if (move) {
-        result = renameat(parent, name, fd, target) == 0 ?
-            reply(conn, exists ? 204 : 201, "application/json", "", NULL, 0) : error_file(conn);
+        int exclusive = overwrite && !strcmp(overwrite,"F");
+        if (renameat2(parent,name,fd,target,exclusive ? RENAME_NOREPLACE : 0)==0)
+            result = reply(conn, exists ? 204 : 201, "application/json", "", NULL, 0);
+        else if (exclusive && errno==EEXIST) result = failure(conn,412,"目标文件已存在");
+        else result = error_file(conn);
     } else {
         int in = openat(parent, name, READ_FLAGS);
         if (in < 0) result = error_file(conn);
@@ -350,7 +356,7 @@ int files_handle(struct mg_connection *conn, const char *prefix) {
     return result;
 }
 
-static const char *codex_image_type(const char *name, int fd) {
+const char *codex_image_type(const char *name, int fd) {
     unsigned char bytes[12];
     ssize_t n = pread(fd,bytes,sizeof(bytes),0);
     const char *ext = strrchr(name,'.');
@@ -398,6 +404,69 @@ static int valid_attachment_name(const char *name) {
     return 1;
 }
 
+int qq_publish_shared_files(const char *outbox, int *saved) {
+    int parent = open(outbox, DIR_FLAGS);
+    if (parent < 0) return 0;
+    int source = openat(parent, ".share", DIR_FLAGS);
+    int missing = source < 0 && errno == ENOENT;
+    close(parent);
+    if (source < 0) return missing;
+
+    DIR *entries = fdopendir(source);
+    if (!entries) { close(source); return 0; }
+    char path[PATH_MAX];
+    int root = state_path(path, sizeof(path), "files") ? open(path, DIR_FLAGS) : -1;
+    int target = -1;
+    if (root >= 0) {
+        if (mkdirat(root, "QQ分享", 0700) == 0 || errno == EEXIST)
+            target = openat(root, "QQ分享", DIR_FLAGS);
+        close(root);
+    }
+    struct stat directory;
+    if (target < 0 || fstat(source, &directory) < 0) {
+        if (target >= 0) close(target);
+        closedir(entries);
+        return 0;
+    }
+
+    int ok = 1;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(entries);
+        if (!entry) {
+            if (errno) ok = 0;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        int input = valid_attachment_name(name) ? openat(source, name, READ_FLAGS) : -1;
+        struct stat file;
+        if (input < 0 || fstat(input, &file) < 0 || !S_ISREG(file.st_mode) ||
+            file.st_uid != directory.st_uid || file.st_nlink != 1 || file.st_size > MAX_UPLOAD) {
+            if (input >= 0) close(input);
+            ok = 0;
+            continue;
+        }
+
+        char temp[48];
+        int output = temporary(target, temp);
+        if (output >= 0) {
+            int error = transfer_file(NULL, output, input, NULL);
+            if (close(output) < 0) error = 500;
+            if (!error && renameat2(target, temp, target, name, RENAME_NOREPLACE) == 0)
+                (*saved)++;
+            else {
+                unlinkat(target, temp, 0);
+                ok = 0;
+            }
+        } else ok = 0;
+        close(input);
+    }
+    close(target);
+    closedir(entries);
+    return ok;
+}
+
 static int attachment_root(char path[PATH_MAX]) {
     if (fixture_mode) {
         if (!state_path(path,PATH_MAX,"codex-attachments")) return -1;
@@ -434,24 +503,21 @@ int codex_attachment_path(const char *key, char *path, size_t size, int *image) 
     return length >= 0 && (size_t)length < size;
 }
 
-static int upload_attachment(struct mg_connection *conn, const char *name) {
-    if (!valid_attachment_name(name)) return failure(conn,400,"附件名称无效");
-    if (mg_get_request_info(conn)->content_length > MAX_UPLOAD)
-        return failure(conn,413,"单个文件最大 64 MiB");
-
+int store_attachment(const char *name,char *key,size_t capacity,int (*writer)(int,void *),void *context) {
+    if (!valid_attachment_name(name) || strlen(name)+34>capacity) return 400;
     char path[PATH_MAX], id[33];
     unsigned char bytes[16];
     struct stat settings;
     int root = attachment_root(path);
-    if (root < 0) return failure(conn,500,"附件目录不可用");
+    if (root < 0) return 500;
     if (fstat(root,&settings) < 0 || !random_data(bytes,sizeof(bytes))) {
         close(root);
-        return failure(conn,500,"无法创建附件");
+        return 500;
     }
     for (size_t i = 0; i < sizeof(bytes); i++) snprintf(id+i*2,3,"%02x",bytes[i]);
     if (mkdirat(root,id,0700) < 0) {
         close(root);
-        return failure(conn,500,"无法创建附件");
+        return 500;
     }
     int dir = openat(root,id,DIR_FLAGS);
     int result = 500;
@@ -459,7 +525,7 @@ static int upload_attachment(struct mg_connection *conn, const char *name) {
         char temp[48];
         int fd = temporary(dir,temp);
         if (fd >= 0) {
-            result = transfer_file(conn,fd,-1);
+            result = writer(fd,context);
             if (!result && (fchown(fd,-1,settings.st_gid) < 0 || fchmod(fd,0640) < 0)) result = 500;
             if (close(fd) < 0 && !result) result = 500;
             if (!result && (fchown(dir,-1,settings.st_gid) < 0 || fchmod(dir,0750) < 0 ||
@@ -470,10 +536,43 @@ static int upload_attachment(struct mg_connection *conn, const char *name) {
     }
     if (result) unlinkat(root,id,AT_REMOVEDIR);
     close(root);
-    if (result) return failure(conn,result,result == 413 ? "单个文件最大 64 MiB" : "附件上传未完成");
+    if (!result) snprintf(key,capacity,"%s/%s",id,name);
+    return result;
+}
 
-    char key[sizeof(id) + NAME_MAX + 1];
-    snprintf(key,sizeof(key),"%s/%s",id,name);
+struct attachment_upload {
+    struct mg_connection *conn;
+    int received;
+    long long body_ms;
+};
+
+static long long upload_millis(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC,&now);
+    return (long long)now.tv_sec*1000+now.tv_nsec/1000000;
+}
+
+static int receive_upload(int fd,void *context) {
+    struct attachment_upload *upload=context;
+    long long start=upload_millis();
+    int result=transfer_file(upload->conn,fd,-1,&upload->received);
+    upload->body_ms=upload_millis()-start;
+    return result==400 ? 408 : result;
+}
+
+static int upload_attachment(struct mg_connection *conn, const char *name) {
+    long long expected=mg_get_request_info(conn)->content_length;
+    if (expected > MAX_UPLOAD)
+        return failure(conn,413,"单个文件最大 64 MiB");
+    char key[NAME_MAX+34];
+    struct attachment_upload upload={.conn=conn};
+    long long start=upload_millis();
+    int result=store_attachment(name,key,sizeof(key),receive_upload,&upload);
+    fprintf(stderr,"Web attachment: status=%d received=%d expected=%lld body_ms=%lld total_ms=%lld\n",
+        result ? result : 201,upload.received,expected,upload.body_ms,upload_millis()-start);
+    if (result) return failure(conn,result,result==400 ? "附件名称无效" :
+        result==408 ? "网站未收到完整附件，请重试" :
+        result==413 ? "单个文件最大 64 MiB" : "附件上传未完成");
     json_object *body = json_object_new_object();
     json_object_object_add(body,"id",json_object_new_string(key));
     return response_json(conn,201,body);

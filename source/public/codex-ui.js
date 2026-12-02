@@ -18,10 +18,13 @@
   const questionRecordKey = 'codexlink.questionRecords';
   let openQuestion = null, submittingQuestion = false, restoringQuestion = false;
   let ws, ready = false, serial = 0, active = null, running = null, busy = false;
+  let waitingForMessage = false, threadResume = null, turnRevision = 0;
+  let modelLoad, restoringModel = false;
   let projects = [], models = [], threads = [], threadCursor = null, turnCursor = null;
   let generation = 0, threadQuery = 0;
   let quotaLoading = false;
-  let historyRetry = '', historyLoading = false, legacyReplies = [];
+  let historyRetry = '', historyLoading = false, historyDetails = Promise.resolve();
+  const historySections = new Map();
   let bots = [], selectedBinding = null, editingBot = null, savingBot = false;
   let sending = '', turnOutcome = null;
   let retryTimer, retryDelay = 1000;
@@ -34,15 +37,15 @@
 
   function controls() {
     const send = byId('codex-send');
-    send.disabled = !ready || busy || sendingDraft || !models.length || !!active?.archived;
-    if (attachButton) attachButton.disabled = busy || sendingDraft || !!active?.archived;
+    send.disabled = !ready || waitingForMessage || busy || sendingDraft || !!active?.archived;
+    if (attachButton) attachButton.disabled = waitingForMessage || busy || sendingDraft || !!active?.archived;
     for (const remove of draftFileList?.querySelectorAll('button') || []) remove.disabled = busy || sendingDraft;
     send.textContent = !ready ? '正在连接' : running ? '追加' : '发送';
     const status = byId('codex-composer-status');
-    const text = !ready ? '正在连接 CodeX 中' : busy ? (sending || '正在加载对话') :
+    const text = !ready ? '正在连接 CodeX 中' : busy ? sending : waitingForMessage ? '正在加载对话' :
       running ? 'Codex 正在处理' : turnOutcome?.text || 'Codex 已连接';
     if (status.textContent !== text) status.textContent = text;
-    status.title = turnOutcome?.text || '';
+    status.title = turnOutcome?.text || sending;
     status.classList.toggle('error',ready && !busy && !running && !!turnOutcome?.error);
     if (!active) byId('codex-title').textContent = ready ? '新对话' : '正在连接 CodeX 中';
     model.disabled = effort.disabled = !!running;
@@ -91,9 +94,18 @@
     audio:'音频附件', localAudio:'音频附件', mention:'引用', skill:'技能', hookPrompt:'钩子提示',
     enteredReviewMode:'开始审查', exitedReviewMode:'审查结果', contextCompaction:'压缩上下文', sleep:'等待'
   };
+  const qqOrigin = /^(?:<codexlink_qq_origin\/>|<codexlink_qq_origin>[^<]*<\/codexlink_qq_origin>|<codexlink_qq_delivery>[\s\S]*<\/codexlink_qq_delivery>)$/;
+  const webAppend = '<codexlink_append/>';
+  const qqAppend = '<codexlink_qq_origin>append</codexlink_qq_origin>';
+  function userMessageTitle(item) {
+    const text = (item.content || []).filter(part => part.type === 'text').map(part => part.text);
+    const fromQQ = text.some(part => qqOrigin.test(part));
+    const appended = text.includes(webAppend) || text.includes(qqAppend);
+    return '你' + (fromQQ ? ' · QQ' : '') + (appended ? ' · 追加' : '');
+  }
   function itemText(item, streamed) {
     switch (item.type) {
-      case 'userMessage': return (item.content || []).filter(part => part.type === 'text' && !/^<codexlink_computer_context>[\s\S]*<\/codexlink_computer_context>$/.test(part.text)).map(part =>
+      case 'userMessage': return (item.content || []).filter(part => part.type === 'text' && part.text !== webAppend && !qqOrigin.test(part.text) && !/^<codexlink_computer_context>[\s\S]*<\/codexlink_computer_context>$/.test(part.text)).map(part =>
         part.text.replace(/<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>/g,(full,body)=>{
           try {
             const data = JSON.parse(body);
@@ -341,7 +353,8 @@
         interrupted:'已停止', cancelled:'已取消'})[item.status] || '';
     } else {
       if (!value && !attachments.length) return;
-      row.title.textContent = item.type === 'userMessage' ? '你' : item.phase === 'commentary' ? 'Codex · 进度' : 'Codex';
+      if (item.type === 'userMessage') row.title.textContent = userMessageTitle(item);
+      else row.title.textContent = item.phase === 'commentary' ? 'Codex · 进度' : 'Codex';
     }
     imageInMessage(row,value || (attachments.length ? '' : '暂无详情'));
     for (const {type,name,src} of attachments) {
@@ -349,12 +362,13 @@
       else {
         const file = document.createElement(adminView() ? 'a' : 'span');
         file.className = 'codex-item-file';
-        file.textContent = name;
+        file.textContent = file.title = name;
         if (adminView()) {file.href = src; file.download = name;}
         row.text.append(file);
       }
     }
     if (!row.article.parentNode) container.append(row.article);
+    if (!row.preview) waitingForMessage = false;
   }
   function putItem(item, container = messageRows) {
     if (item.lazyTurn) {
@@ -440,15 +454,6 @@
       }
     }
     return keys;
-  }
-  function legacyReply(item) {
-    if (item.type !== 'userMessage') return '';
-    const text = (item.content || []).filter(part => part.type === 'text').map(part => part.text).join('\n');
-    return text.includes('：') && !text.includes('<send_user_message_question_reply>') ? text : '';
-  }
-  function answersInText(q, text) {
-    return !q.structured && q.parts.every(part => part.question && text.split('\n').some(line =>
-      line.startsWith(part.question + '：') && line.slice(part.question.length + 1).trim()));
   }
   function observeAnswers(threadId, item) {
     const keys = replyKeys(item);
@@ -599,7 +604,10 @@
     }
     if (m === 'project/changed') loadProjects().catch(() => {});
     if (['thread/deleted','thread/archived','thread/unarchived','thread/name/updated'].includes(m)) {
-      if (active?.id === p.threadId && m === 'thread/deleted') newDraft();
+      if (m === 'thread/deleted') {
+        if (active?.id === p.threadId) newDraft();
+        loadBots().catch(() => {});
+      }
       if (active?.id === p.threadId && m === 'thread/name/updated') {
         active.name = p.threadName || '';
         byId('codex-title').textContent = active.name || active.preview || '未命名对话';
@@ -610,7 +618,9 @@
     const scroll = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 120;
     switch (m) {
       case 'turn/started':
+        turnRevision++;
         running = p.turn.id;
+        active.status = {type:'active'};
         turnOutcome = null;
         break;
       case 'item/started':
@@ -637,8 +647,12 @@
         if (p.message) appendDelta({itemId:p.itemId, delta:p.message + '\n'}, 'mcpToolCall');
         break;
       case 'turn/completed':
-        running = null;
-        turnOutcome = {text:({completed:'已完成',interrupted:'已停止',failed:'本轮对话失败'})[p.turn.status] || '本轮已结束'};
+        if (!running || running === p.turn.id) {
+          turnRevision++;
+          running = null;
+          active.status = {type:'idle'};
+          turnOutcome = {text:({completed:'已完成',interrupted:'已停止',failed:'本轮对话失败'})[p.turn.status] || '本轮已结束'};
+        }
         for (const item of p.turn.items || []) observeAnswers(p.threadId,item);
         for (const item of p.turn.items || []) {
           putItem(item);
@@ -795,7 +809,7 @@
         if (bot.paired && !await window.siteConfirm('重新配对', '重新授权能使用这个机器人的 QQ 私聊账号？')) return;
         try {
           const {code} = await api('qq/bots/pair',{id:bot.id});
-          byId('qq-bots-feedback').textContent = '在 QQ 私聊发 /pair ' + code + '，10 分钟内有效。';
+          byId('qq-bots-feedback').textContent = '在 QQ 私聊直接发送配对码 ' + code + '，10 分钟内有效。';
         } catch (err) { byId('qq-bots-feedback').textContent = err.message; }
       }), qqButton('删除', async () => {
         if (!await window.siteConfirm('删除机器人','删除「' + (bot.name || bot.id) + '」及它的绑定？')) return;
@@ -951,90 +965,132 @@
     active = null;
     turnOutcome = null;
     busy = false;
+    waitingForMessage = false;
+    threadResume = null;
+    restoringModel = false;
     running = null;
     if (dialog.open) dialog.close();
     turnCursor = null;
     historyRetry = '';
-    legacyReplies = [];
     historyLoading = false;
+    historyDetails = Promise.resolve();
+    restoringQuestion = false;
     rows.clear();
+    historySections.clear();
     questionCards.clear();
     messageRows.replaceChildren();
     renderThreads();
     controls();
   }
+  function renderHistoryTurn(threadId, turn, items, section, orderRecords = false) {
+    for (const item of items) observeAnswers(threadId,item);
+    const ordered = [];
+    for (const item of items) {
+      const live = rows.get(item.id)?.article.parentNode === messageRows;
+      if (!live) putItem(item,section);
+      const row = rows.get(item.id)?.article;
+      if (row?.parentNode === section) ordered.push(row);
+      const question = recoverAsyncQuestion(threadId,item,turn.id);
+      if (question) {
+        renderQuestion(question);
+        const card = questionCards.get(question.key);
+        if (card?.parentNode === section) ordered.push(card);
+      }
+      if (item.type === 'userMessage') {
+        (item.content || []).forEach((_,index) => {
+          const attachment = rows.get(item.id + '/attachment/' + index)?.article;
+          if (attachment?.parentNode === section) ordered.push(attachment);
+        });
+      }
+    }
+    if (orderRecords) section.append(...ordered);
+  }
+  function restoreActiveTurn(turn, revision) {
+    if (revision === turnRevision)
+      running = active?.status?.type === 'active' && turn?.status === 'inProgress' ? turn.id : null;
+  }
   async function history(older = false) {
     const threadId = active?.id;
-    const stamp = generation;
+    const stamp = generation, connection = ws, initialTurnRevision = turnRevision;
+    const current = () => stamp === generation && ws === connection && ready;
     if (!threadId || historyLoading) return;
     historyLoading = true;
     showMoreMessages();
     try {
       const page = await rpc('thread/turns/list',{threadId,cursor:turnCursor || undefined,
-        limit:older ? 20 : 10,itemsView:'notLoaded',sortDirection:'desc'});
-      if (stamp !== generation) return;
-      async function loadTurn(turn) {
-        const items = [...(turn.items || [])];
-        if (turn.itemsView === 'notLoaded') {
-          let cursor;
-          do {
-            const part = await rpc('thread/items/list',{threadId,turnId:turn.id,cursor,limit:64,
-              deferOutput:{commandExecution:true,mcpToolCall:true}});
-            if (stamp !== generation) return [];
-            for (const entry of part.data) {
-              if (entry.outputDeferred) entry.item.lazyTurn = turn.id;
-              items.push(entry.item);
-            }
-            cursor = part.nextCursor;
-          } while (cursor);
-        }
-        return items;
+        limit:older ? 20 : 10,itemsView:'summary',sortDirection:'desc'});
+      if (!current()) return;
+      const fragment = document.createDocumentFragment();
+      const firstVisible = messageRows.firstElementChild;
+      const offset = firstVisible?.getBoundingClientRect().top;
+      const newestTurn = page.data[0];
+      if (!older) restoreActiveTurn(newestTurn,initialTurnRevision);
+      for (const turn of page.data) {
+        if (turn.status === 'interrupted') settleInterruptedQuestions(threadId,turn.id);
+        if (historySections.has(turn.id)) continue;
+        const section = document.createElement('div');
+        historySections.set(turn.id,section);
+        renderHistoryTurn(threadId,turn,turn.items || [],section);
+        fragment.prepend(section);
       }
-      for (let i = 0; i < page.data.length;) {
-        const group = page.data.slice(i,i + (i === 0 ? 1 : 4));
-        const loaded = await Promise.all(group.map(loadTurn));
-        if (stamp !== generation) return;
-        i += group.length;
-        for (const [index, turn] of group.entries()) {
-          const items = loaded[index];
-          if (!older && turn.status === 'inProgress') running = turn.id;
-          if (turn.status === 'interrupted') settleInterruptedQuestions(threadId,turn.id);
-          for (const item of items.slice().reverse()) {
-            observeAnswers(threadId,item);
-            const text = legacyReply(item);
-            if (text) legacyReplies.push(text);
-            const q = recoverAsyncQuestion(threadId,item,turn.id);
-            if (q && legacyReplies.some(text=>answersInText(q,text))) resolveQuestion(q,'answered');
-          }
-          const fragment = document.createDocumentFragment();
-          const firstVisible = messageRows.firstElementChild;
-          const offset = firstVisible?.getBoundingClientRect().top;
-          for (const item of items) {
-            putItem(item,fragment);
-            const q = recoverAsyncQuestion(threadId,item,turn.id);
-            if (q) renderQuestion(q);
-          }
-          messageRows.prepend(fragment);
-          if (firstVisible) transcript.scrollTop += firstVisible.getBoundingClientRect().top - offset;
-          else transcript.scrollTop = transcript.scrollHeight;
-        }
-      }
+      messageRows.prepend(fragment);
+      if (!older && !page.data.length) waitingForMessage = false;
+      if (firstVisible) transcript.scrollTop += firstVisible.getBoundingClientRect().top - offset;
+      else transcript.scrollTop = transcript.scrollHeight;
       historyRetry = '';
       turnCursor = page.nextCursor || null;
-      for (const q of questionList(threadId))
-        if (q.structured && q.state !== 'disconnected') renderQuestion(q);
+
+      // Keep only one history request in flight so live traffic can share the socket.
+      const details = historyDetails = historyDetails.then(async () => {
+        for (const turn of page.data) {
+          if (!current()) return;
+          if (turn.itemsView !== 'summary' && turn.itemsView !== 'notLoaded') continue;
+          const items = [];
+          let cursor;
+          try {
+            do {
+              const part = await rpc('thread/items/list',{threadId,turnId:turn.id,cursor,limit:64,
+                deferOutput:{commandExecution:true,mcpToolCall:true}});
+              if (!current()) return;
+              for (const entry of part.data) {
+                if (entry.outputDeferred) entry.item.lazyTurn = turn.id;
+                items.push(entry.item);
+              }
+              cursor = part.nextCursor;
+            } while (cursor);
+          } catch {
+            continue;
+          }
+          const followBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 120;
+          const waiting = waitingForMessage;
+          renderHistoryTurn(threadId,turn,items,historySections.get(turn.id),true);
+          if (waiting && !waitingForMessage) controls();
+          if (followBottom) transcript.scrollTop = transcript.scrollHeight;
+        }
+      }).catch(() => {}).finally(() => {
+        if (current()) {
+          if (!older) waitingForMessage = false;
+          for (const q of questionList(threadId))
+            if (q.structured && q.state !== 'disconnected') renderQuestion(q);
+          controls();
+        }
+      });
+      return {details,newestTurn,revision:initialTurnRevision};
     } catch (err) {
-      if (stamp === generation) historyRetry = older ? 'older' : 'first';
+      if (current()) {
+        historyRetry = older ? 'older' : 'first';
+        if (!older) waitingForMessage = false;
+      }
       throw err;
     } finally {
-      if (stamp === generation) {
+      if (stamp === generation && ws === connection) {
         historyLoading = false;
         controls();
       }
     }
   }
-  async function selectThread(thread, modelReady) {
-    if (busy && !restoringQuestion) return;
+  async function selectThread(thread) {
+    if (busy) return;
     newDraft(false);
     const stamp = generation;
     active = thread;
@@ -1042,28 +1098,43 @@
     restoreQuestionRecords(thread.id);
     byId('codex-title').textContent = thread.name || thread.preview || '未命名对话';
     renderThreads();
-    busy = true;
+    waitingForMessage = true;
     restoringQuestion = true;
     controls();
+    const resumeRevision = turnRevision;
+    const resume = threadResume = adminView() && !thread.archived ? rpc('thread/resume',{threadId:thread.id}) : null;
+    restoringModel = !!resume;
+    const initialHistory = history();
+    const preferences = resume?.then(async result => {
+      if (stamp !== generation) return;
+      if (resumeRevision === turnRevision && result.thread?.status) active.status = result.thread.status;
+      const initial = await initialHistory;
+      if (stamp !== generation) return;
+      if (initial) restoreActiveTurn(initial.newestTurn,initial.revision);
+      controls();
+      await modelLoad;
+      if (stamp !== generation || !restoringModel) return;
+      restoringModel = false;
+      if (result.model && models.some(m => m.model === result.model)) {
+        model.value = result.model;
+        loadEffort(result.reasoningEffort);
+      }
+    }, err => {
+      if (threadResume === resume) {
+        threadResume = null;
+        restoringModel = false;
+      }
+      throw err;
+    });
     try {
-      await Promise.all([history(), (async () => {
-        if (adminView() && !thread.archived) {
-          const result = await rpc('thread/resume',{threadId:thread.id});
-          if (stamp !== generation) return;
-          await modelReady;
-          if (stamp !== generation) return;
-          if (result.model && models.some(m => m.model === result.model)) {
-            model.value = result.model;
-            loadEffort(result.reasoningEffort);
-          }
-        }
-      })()]);
+      const [initial] = await Promise.all([initialHistory, preferences]);
+      await initial?.details;
       if (stamp === generation) {
         for (const q of questionList(thread.id)) if (q.state === 'disconnected') resolveQuestion(q,'closed');
         if (!panel.hidden) showQuestion();
       }
     } finally {
-      if (stamp === generation) {restoringQuestion = false; busy = false; controls();}
+      if (stamp === generation) {restoringQuestion = false; controls();}
     }
   }
   function scheduleReconnect() {
@@ -1107,11 +1178,12 @@
         window.clAccount?.accept(signed);
         if(!signed){connection.close();return;}
         ready = true;
+        waitingForMessage = true;
         controls();
         retryDelay = 1000;
         const stamp = generation;
         const threadPage = loadThreads();
-        const modelReady = loadModels().then(controls).catch(showError);
+        modelLoad = loadModels().then(controls).catch(showError);
         loadProjects().catch(showError);
         refreshQuota();
         await threadPage;
@@ -1127,8 +1199,12 @@
         }
         const waiting = threads.find(thread => thread.status?.activeFlags?.includes('waitingOnUserInput'));
         const target = active || waiting || previous || threads[0];
-        if (target && generation === stamp) await selectThread(target,modelReady);
+        if (generation === stamp) {
+          if (target) await selectThread(target);
+          else waitingForMessage = false;
+        }
       } catch(err) {
+        if (!active) waitingForMessage = false;
         if (ws === connection && connection.readyState === WebSocket.OPEN) {
           showError(err);
           if (!ready) connection.close();
@@ -1143,7 +1219,11 @@
       clearTimeout(openDeadline);
       ready = false;
       turnOutcome = null;
+      sending = '';
       busy = false;
+      waitingForMessage = !!active;
+      threadResume = null;
+      restoringModel = false;
       running = null;
       for (const call of pending.values()) {
         clearTimeout(call.timer);
@@ -1209,20 +1289,57 @@
       if (problem) localStatus(problem,true);
     };
   }
-  async function uploadAttachment(attachment) {
+  async function uploadAttachment(attachment, index, total, connection) {
     if (attachment.id) return attachment.id;
-    const response = await fetch(attachmentRoute + encodeURIComponent(attachment.file.name),{
-      method:'POST',
-      headers:{'X-OpenStick-Request':'1','Content-Type':'application/octet-stream'},
-      body:attachment.file
+    const part = (index+1) + '/' + total, label = '附件 ' + part;
+    return new Promise((resolve,reject) => {
+      const request = new XMLHttpRequest();
+      let timer, loaded = 0, saving = false;
+      const notice = text => {
+        if (ws === connection && ready && sending !== text) {
+          sending = text;
+          controls();
+        }
+      };
+      const watch = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => request.abort(),30000);
+      };
+      request.open('POST',attachmentRoute + encodeURIComponent(attachment.file.name));
+      request.responseType = 'json';
+      request.setRequestHeader('X-OpenStick-Request','1');
+      request.setRequestHeader('Content-Type','application/octet-stream');
+      request.upload.onprogress = event => {
+        if (event.loaded <= loaded) return;
+        loaded = event.loaded;
+        watch();
+        const percent = event.lengthComputable && event.total ? Math.floor(100*loaded/event.total) + '% · ' : '';
+        notice(percent + '上传 ' + part);
+      };
+      request.upload.onload = () => {
+        saving = true;
+        notice('100% · 待回执 ' + part);
+        watch();
+      };
+      request.onload = () => {
+        if (request.status < 200 || request.status >= 300 || !request.response?.id) {
+          reject(new Error(request.response?.error || label + '上传失败，请重试'));
+          return;
+        }
+        attachment.id = request.response.id;
+        resolve(attachment.id);
+      };
+      request.onerror = () => reject(new Error(label + '上传连接中断，请重试'));
+      request.onabort = () => reject(new Error(label + (saving ? '等待网站确认超时，请重试' : '上传 30 秒没有进展，请重试')));
+      request.onloadend = () => clearTimeout(timer);
+      notice('0% · 上传 ' + part);
+      watch();
+      request.send(attachment.file);
     });
-    const result = await response.json().catch(()=>({}));
-    if (!response.ok || !result.id) throw new Error(result.error || '上传失败，请重试');
-    attachment.id = result.id;
-    return attachment.id;
   }
   async function appendMessage(text, attachments = []) {
-    if ((!text && !attachments.length) || !ready || busy) throw new Error('Codex 尚未准备好接收消息');
+    if ((!text && !attachments.length) || !ready || waitingForMessage || busy || active?.archived)
+      throw new Error('Codex 尚未准备好接收消息');
     const connection = ws;
     turnOutcome = null;
     busy = true;
@@ -1230,32 +1347,54 @@
     controls();
     try {
       const input = text ? [{type:'text',text,text_elements:[]}] : [];
-      for (const attachment of attachments) {
-        const id = await uploadAttachment(attachment);
+      for (const [index,attachment] of attachments.entries()) {
+        const id = await uploadAttachment(attachment,index,attachments.length,connection);
         if (ws !== connection || !ready) throw new Error('连接已断开');
         input.push({type:'attachment',id});
       }
       sending = running ? '正在追加消息' : '正在发送';
       controls();
+      if (active?.status?.type === 'notLoaded') {
+        const resumed = await (threadResume || rpc('thread/resume',{threadId:active.id}));
+        if (ws !== connection || !ready) throw new Error('连接已断开');
+        if (resumed.thread?.status) active.status = resumed.thread.status;
+      }
       if (!active) {
         const project = projects.find(p => p.id===workspace.value);
-        const created = await rpc('thread/start',{cwd:project?.roots[0]?.path,projectId:project?.id,model:model.value});
+        const created = await rpc('thread/start',{cwd:project?.roots[0]?.path,projectId:project?.id,model:model.value || undefined});
         active = created.thread;
         selection(active.id);
         byId('codex-title').textContent = active.name || (text || attachments[0]?.file.name).slice(0,80);
       }
-      if (running) {
+      for (let attempt = 0; running && attempt < 2; attempt++) {
+        const expected = running, revision = turnRevision;
         try {
-          await rpc('turn/steer',{threadId:active.id,expectedTurnId:running,input});
+          await rpc('turn/steer',{threadId:active.id,expectedTurnId:expected,input});
           return;
         } catch(err) {
-          if (running) throw err;
-          sending = '正在发送';
-          controls();
+          // These replies guarantee that the input was not accepted.
+          const actual = err.message === 'no active turn to steer' ? null :
+            /^expected active turn id \x60[^\x60]+\x60 but found \x60([^\x60]+)\x60$/.exec(err.message)?.[1];
+          if (actual === undefined) throw err;
+          if (turnRevision === revision) {
+            turnRevision++;
+            running = actual;
+            active.status = {type:actual ? 'active' : 'idle'};
+          }
+          if (running && attempt === 1) throw err;
         }
       }
-      const output = await rpc('turn/start',{threadId:active.id,input,model:model.value,effort:effort.value || undefined});
-      if (output.turn.status === 'inProgress') running = output.turn.id;
+      sending = '正在发送';
+      controls();
+      const startedAt = turnRevision;
+      const output = await rpc('turn/start',{threadId:active.id,input,
+        model:restoringModel ? undefined : model.value || undefined,
+        effort:restoringModel ? undefined : effort.value || undefined});
+      if (turnRevision === startedAt && output.turn.status === 'inProgress') {
+        turnRevision++;
+        running = output.turn.id;
+        active.status = {type:'active'};
+      }
     } finally {
       if (ws === connection) {sending = ''; busy = false; controls();}
     }
@@ -1349,7 +1488,7 @@
   byId('codex-question-later').onclick=()=>dialog.close();
   byId('codex-workspace').onchange=()=>{loadThreads().catch(showError);controls();};
   byId('codex-current').onchange=archived.onchange=()=>loadThreads().catch(showError);
-  model.onchange=()=>loadEffort();
+  model.onchange=()=>{restoringModel = false; loadEffort();};
   click('codex-new',newDraft);
   click('codex-more',()=>loadThreads(true));
   click('codex-old-messages',()=>history(historyRetry !== 'first'));
@@ -1361,10 +1500,10 @@
     const name = thread.name || thread.preview || '未命名对话';
     if (!await window.siteConfirm('删除对话', '永久删除「' + name + '」？')) return;
     if (active?.id === id && running) throw new Error('请先停止当前对话');
-    await rpc('thread/delete',{threadId:id,confirm:true});
+    const result = await rpc('thread/delete',{threadId:id,confirm:true});
     if (active?.id === id) newDraft();
-    await loadThreads();
-    localStatus('对话已删除');
+    await Promise.all([loadThreads(),loadBots().catch(() => {})]);
+    localStatus(result?.qqUnbindFailed ? '对话已删除，机器人解绑保存失败' : '对话已删除',!!result?.qqUnbindFailed);
   }
   async function renameThread(thread) {
     const {id} = thread;

@@ -53,6 +53,7 @@ static const char *reason(int status) {
     case 204: return "No Content"; case 206: return "Partial Content"; case 207: return "Multi-Status";
     case 307: return "Temporary Redirect"; case 400: return "Bad Request"; case 401: return "Unauthorized";
     case 403: return "Forbidden"; case 404: return "Not Found"; case 405: return "Method Not Allowed";
+    case 408: return "Request Timeout";
     case 409: return "Conflict"; case 412: return "Precondition Failed"; case 413: return "Payload Too Large";
     case 416: return "Range Not Satisfiable"; case 429: return "Too Many Requests";
     case 503: return "Service Unavailable"; default: return "Internal Server Error";
@@ -173,10 +174,10 @@ int write_atomic(const char *path, const char *bytes, size_t length) {
     return -1;
 }
 
-static time_t monotime(void) {
+static long long monotime_ms(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return now.tv_sec;
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 int run(const char *const args[], const char *input, char *output, size_t size, int timeout) {
@@ -194,39 +195,49 @@ int run(const char *const args[], const char *input, char *output, size_t size, 
     }
     close(null);
     close(from_child[1]);
+    long long deadline = monotime_ms() + (long long)timeout * 1000;
+    struct pollfd io[2] = {{from_child[0], POLLIN, 0}, {to_child[1], POLLOUT, 0}};
+    size_t remaining = input ? strlen(input) : 0, copied = 0;
+    int status = 0, failed = 0;
     if (input) {
         close(to_child[0]);
-        (void)write_all(to_child[1], input, strlen(input));
-        close(to_child[1]);
+        if (fcntl(io[1].fd, F_SETFL, O_NONBLOCK) < 0) failed = 1;
     }
-    size_t copied = 0;
-    time_t deadline = monotime() + timeout;
-    int status = 0, timed_out = 0;
-    for (;;) {
-        struct pollfd event = {.fd = from_child[0], .events = POLLIN};
-        if (monotime() >= deadline) { timed_out = 1; break; }
-        int ready = poll(&event, 1, 100);
-        if (ready > 0) {
-            char buffer[512];
-            ssize_t n = read(from_child[0], buffer, sizeof(buffer));
-            if (n <= 0) break;
-            if (output && size && copied < size - 1) {
+    while (!failed) {
+        if (!remaining && io[1].fd >= 0) { close(io[1].fd); io[1].fd = -1; }
+        if (io[0].fd < 0 && io[1].fd < 0) break;
+        long long left = deadline - monotime_ms();
+        if (left <= 0) { failed = 1; break; }
+        int ready = poll(io, 2, left > INT_MAX ? INT_MAX : (int)left);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) { failed = 1; break; }
+        if (io[0].revents) {
+            char buffer[4096];
+            ssize_t n = read(io[0].fd, buffer, sizeof(buffer));
+            if (n == 0) { close(io[0].fd); io[0].fd = -1; }
+            else if (n < 0) failed = errno != EINTR;
+            else if (output && size && copied < size - 1) {
                 size_t take = (size_t)n < size - 1 - copied ? (size_t)n : size - 1 - copied;
                 memcpy(output + copied, buffer, take);
                 copied += take;
             }
-        } else if (ready < 0 && errno != EINTR) break;
+        }
+        if (io[1].revents) {
+            ssize_t n = write(io[1].fd, input, remaining);
+            if (n > 0) { input += n; remaining -= (size_t)n; }
+            else if (n == 0 || (errno != EINTR && errno != EAGAIN)) failed = 1;
+        }
     }
-    close(from_child[0]);
+    for (int i = 0; i < 2; i++) if (io[i].fd >= 0) close(io[i].fd);
     if (output && size) {
         while (copied && (output[copied-1] == '\r' || output[copied-1] == '\n')) copied--;
         output[copied] = 0;
     }
-    while (!timed_out) {
+    while (!failed) {
         pid_t ended = waitpid(pid, &status, WNOHANG);
         if (ended == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         if (ended < 0 && errno != EINTR) return -1;
-        if (monotime() >= deadline) break;
+        if (monotime_ms() >= deadline) break;
         struct timespec pause = {.tv_nsec = 10000000};
         nanosleep(&pause, NULL);
     }
@@ -347,13 +358,14 @@ static int log_message(const struct mg_connection *conn, const char *message) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 4 || argc > 5) {
-        fprintf(stderr, "Usage: codexlink-c CERT_PEM PUBLIC_DIR STATE_DIR [LISTENING_PORTS]\n");
+    int refresh_prompt = argc==3 && !strcmp(argv[1],"--refresh-qq-prompt");
+    if (!refresh_prompt && (argc < 4 || argc > 5)) {
+        fprintf(stderr, "Usage: codexlink-c CERT_PEM PUBLIC_DIR STATE_DIR [LISTENING_PORTS]\n       codexlink-c --refresh-qq-prompt all|THREAD_ID\n");
         return 2;
     }
     umask(0077);
     public_root = argv[2];
-    state_root = argv[3];
+    state_root = refresh_prompt ? "/var/lib/codexlink" : argv[3];
     fixture_mode = argc == 5;
     void *crypto = dlopen("libcrypto.so.1.1", RTLD_NOW);
     if (!crypto) return 2;
@@ -364,6 +376,14 @@ int main(int argc, char **argv) {
     random_bytes = dlsym(crypto, "RAND_bytes");
     compare = dlsym(crypto, "CRYPTO_memcmp");
     if (!sha256 || !sha256_bytes || !derive || !decode || !random_bytes || !compare) return 2;
+    if (refresh_prompt) {
+        if (!qq_prompt_refresh(argv[2])) {
+            perror("Cannot refresh QQ prompt");
+            return 1;
+        }
+        puts("QQ prompt refresh scheduled.");
+        return 0;
+    }
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
