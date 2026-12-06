@@ -1,1 +1,0 @@
-#define JSON_C_HAVE_INTTYPES_H 1

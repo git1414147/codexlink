@@ -1,1 +1,0 @@
-SUBSYSTEM=="net", KERNEL=="cxusb[0-9]*", ENV{NM_UNMANAGED}="1"

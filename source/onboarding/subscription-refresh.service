@@ -1,8 +1,0 @@
-[Unit]
-Description=Refresh the CodexLink proxy subscription
-After=mihomo.service
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/lib/codexlink-c/onboarding/subscriptions.py daily
-StandardOutput=null
-

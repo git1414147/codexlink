@@ -1,9 +1,0 @@
-[Unit]
-Description=CodexLink overflow swap
-
-[Swap]
-What=/var/lib/codexlink/swapfile
-Priority=10
-
-[Install]
-WantedBy=swap.target

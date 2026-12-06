@@ -1,32 +1,17 @@
-# CodexLink 自写源码归档
+# Codex Link 使用指南
 
-此包从本机最近一次成功构建的 C 源码快照、正在运行的网页和脚本、旧项目归档以及 Android 原始构建记录整理而成。C 快照中的构建产物与当时运行的服务二进制具有相同的 SHA-256。
+## 让 AI 帮你安装
 
-| 路径 | 内容 |
-| --- | --- |
-| `source/` | C 服务、QQ 机器人、WebSocket、文件分享、USB 和网络管理、测试及构建脚本 |
-| `source/public/` | 当前网页前端及所需的 xterm 静态依赖 |
-| `source/computer/` | Windows 7、Windows 10/11、Linux 和 macOS 控制端的 Go/C# 源码，设备端脚本、驱动安装和 USB 介质生成工具 |
-| `source/computer/raw/android/` | Android 无障碍控制端的 Java 源码、资源、应用清单和构建脚本 |
-| `source/computer/raw/android_adb.py` | 安卓手机与电视的 ADB 控制逻辑 |
-| `source/usb-media/` | USB 网络驱动介质的生成脚本 |
-| `package/` | 随身 Wi-Fi 安装包的安装、打包、USB 和防火墙脚本 |
-| `deployment/` | 本机服务单元、代理监控和运行包装脚本 |
+1. 打开 [GitHub 发布页](https://github.com/git1414147/codexlink/releases/latest)，下载 Codex Link 安装包。
+2. 把安装包和随身 Wi-Fi 的型号交给能操作设备的 AI。你可以说：「请先检查这个安装包和我的设备是否兼容，通过后帮我安装。安装完成后告诉我热点名称、密码和管理页地址。」
+3. 安装时让随身 Wi-Fi 保持通电，留好本地连接。安装完成后，使用 AI 给出的热点名称和密码连接设备。
 
-## 安装包支持范围
+目前验证范围是运行 Debian 11 的 64 位 Handsome OpenStick（高通骁龙 410）。同样使用骁龙 410 的其他设备，请先让 AI 检查兼容性。Codex 和 Clash（Mihomo）已随包提供，登录和使用在线服务时仍需要联网。
 
-安装包适用于高通骁龙 410（MSM8916）的 Handsome OpenStick 随身 Wi-Fi，要求 Debian 11 ARM64 和带 OpenStick USB 补丁的内核。安装步骤见 `package/README.md`。
+## 开始使用
 
-本次归档同步了正在运行版本的 Android TV 有线及无线 ADB 更新，保留安装包的硬件检查。
-
-## 构建
-
-C 服务在 `source/` 内运行 `sh build.sh`。脚本默认使用设备上的 `/usr/local/lib/codexlink-c-build`，可用 `CODEXLINK_BUILD_SDK` 指定相同布局的 SDK。网页和 JS 测试位于 `source/public/` 和 `source/tests/`。
-
-Windows、Linux、macOS 的构建入口和版本要求见 `source/computer/raw/README.md`。保留了当前设备分发的自制客户端程序。Microsoft 的签名驱动需从相应系统获得。
-
-Android 的 `build.sh` 使用 Android SDK、Java、D8 和由使用者提供的签名密钥。保留了当前签名 APK，并核对了其中的应用类与恢复的源码。设备签名私钥、账号和运行资料保存在原设备。
-
-Codex CLI、Mihomo、cloudflared、系统驱动和其他上游运行时的来源参见 `package/THIRD_PARTY.md`。安装包生成器还依赖目标设备的 SDK 与运行时布局，相关路径见 `package/build-package.py`。
-
-用 `sha256sum -c SHA256SUMS` 可校验已解压的内容。文件来源见 `SOURCE-ORIGINS.tsv`。
+1. 用手机或电脑连接设备热点，在浏览器打开 `https://192.168.73.1/`，按页面提示创建管理员账号。
+2. 在管理页设置随身 Wi-Fi 的联网方式。需要使用代理时，在代理页面添加自己的订阅。
+3. 打开 **Codex**，按页面提示登录，然后新建对话。
+4. 想让 Codex 操作电脑或安卓设备，在管理页选择对应的设备连接方式，按提示连接并在目标设备上授权。
+5. 需要在电脑和手机之间传文件时，打开管理页的文件功能。以后在同一网络上，可以用 `https://codexlink.local/` 打开管理页。

@@ -1,3 +1,0 @@
-#!/bin/sh
-exec /var/tmp/codexlink-android-tools/sdk/usr/lib/jvm/java-17-openjdk-arm64/bin/java -Xmx96m \
-    -cp '/var/tmp/codexlink-android-tools/sdk/usr/share/java/*' com.android.apksigner.ApkSignerTool "$@"
